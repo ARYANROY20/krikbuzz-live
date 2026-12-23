@@ -1,4 +1,3 @@
-
 import express from 'express';
 import dotenv from 'dotenv';
 import cors from 'cors';
@@ -7,6 +6,10 @@ import connectDB from './config/db.js';
 import authRoutes from './routes/authRoutes.js';
 
 import matchRoutes from './routes/matchRoutes.js';
+import { startMatchSimulator } from './services/matchSimulator.js';
+
+import { createServer } from 'node:http';
+import { initializeWebSocket } from './services/websocket.js';
 
 dotenv.config();
 
@@ -36,16 +39,27 @@ app.use('/api/matches', matchRoutes);
 
 // Start server after database connection
 const startServer = async () => {
-    try {
-        await connectDB();
+  try {
+    await connectDB();
 
-        app.listen(PORT, () => {
-            console.log(`Server running on port ${PORT}`);
-        });
-    } catch (error) {
-        console.error(`Server startup failed: ${error.message}`);
-        process.exit(1);
-    }
+    // Create a shared HTTP server for Express and WebSocket.
+    const httpServer = createServer(app);
+
+    // Initialize WebSocket on the HTTP server.
+    initializeWebSocket(httpServer);
+
+    // Start listening for HTTP and WebSocket connections.
+    httpServer.listen(PORT, () => {
+      console.log(`Server running on port ${PORT}`);
+    });
+
+    // Start the automatic demo match.
+    startMatchSimulator("demo");
+
+  } catch (error) {
+    console.error(`Server startup failed: ${error.message}`);
+    process.exit(1);
+  }
 };
 
 startServer();
