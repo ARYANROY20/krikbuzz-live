@@ -54,7 +54,7 @@ const startServer = async () => {
     });
 
     // Start the automatic demo match.
-    startMatchSimulator("demo");
+    //startMatchSimulator("demo");
 
   } catch (error) {
     console.error(`Server startup failed: ${error.message}`);

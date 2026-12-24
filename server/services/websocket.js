@@ -98,11 +98,15 @@ export const initializeWebSocket = (server) => {
         });
       }
 
-      // Send deliveries received while replay was running.
-      subscriber.pending.sort((a, b) => a.seq - b.seq);
+      // Send deliveries and lifecycle events received while replay was running.
+      subscriber.pending.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
 
       for (const event of subscriber.pending) {
-        if (event.seq > highWaterSeq) {
+        if (event.type === "ball") {
+          if (event.seq > highWaterSeq) {
+            sendMessage(socket, event);
+          }
+        } else if ((event.seq ?? Infinity) > highWaterSeq) {
           sendMessage(socket, event);
         }
       }
@@ -114,6 +118,11 @@ export const initializeWebSocket = (server) => {
         type: "connected",
         matchId,
         lastSeq: highWaterSeq,
+        status: latestMatch.status,
+        currentInnings: latestMatch.currentInnings,
+        target: latestMatch.target ?? null,
+        winner: latestMatch.winner ?? null,
+        result: latestMatch.result ?? null,
       });
 
       console.log(
@@ -153,17 +162,10 @@ export const initializeWebSocket = (server) => {
   return wss;
 };
 
-// Broadcast a newly committed delivery to all fans.
-export const broadcastBall = (matchId, event) => {
+const dispatchEvent = (matchId, message) => {
   const matchSubscribers = subscribers.get(matchId);
 
   if (!matchSubscribers) return;
-
-  const message = {
-    type: "ball",
-    seq: event.seq,
-    ball: event,
-  };
 
   for (const subscriber of matchSubscribers) {
     if (subscriber.replaying) {
@@ -172,4 +174,31 @@ export const broadcastBall = (matchId, event) => {
       sendMessage(subscriber.socket, message);
     }
   }
+};
+
+// Broadcast a newly committed delivery to all fans.
+export const broadcastBall = (matchId, event) => {
+  dispatchEvent(matchId, {
+    type: "ball",
+    seq: event.seq,
+    ball: event,
+  });
+};
+
+// Broadcast an innings transition event (e.g. innings 1 -> innings 2).
+export const broadcastInningsTransition = (matchId, transition) => {
+  dispatchEvent(matchId, {
+    ...transition,
+    type: "innings_transition",
+    matchId,
+  });
+};
+
+// Broadcast match completion with the final result and innings summaries.
+export const broadcastMatchComplete = (matchId, summary) => {
+  dispatchEvent(matchId, {
+    ...summary,
+    type: "match_completed",
+    matchId,
+  });
 };

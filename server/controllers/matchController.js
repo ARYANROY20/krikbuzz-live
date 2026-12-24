@@ -1,4 +1,8 @@
 import Match from '../models/Match.js';
+import {
+    calculateRunRate,
+    formatOvers,
+} from '../services/matchHelpers.js';
 
 // Get all matches
 export const getMatches = async (req, res) => {
@@ -7,16 +11,27 @@ export const getMatches = async (req, res) => {
             .sort({ createdAt: -1 })
             .lean();
 
-        // Calculate scoreboard statistics.
+        // Calculate scoreboard statistics for both top-level legacy fields and innings array.
         const updatedMatches = matches.map((match) => {
-            const overs = `${Math.floor(match.legalBalls / 6)}.${match.legalBalls % 6}`;
+            const overs = formatOvers(match.legalBalls);
+            const runRate = calculateRunRate(match.runs, match.legalBalls);
 
-            const runRate = match.legalBalls > 0
-                ? Number((match.runs / (match.legalBalls / 6)).toFixed(2))
-                : 0;
+            const innings = Array.isArray(match.innings)
+                ? match.innings.map((item) => ({
+                    ...item,
+                    overs: formatOvers(item.legalBalls),
+                    runRate: calculateRunRate(item.runs, item.legalBalls),
+                }))
+                : [];
 
             return {
                 ...match,
+                format: match.format ?? 'T20',
+                maxOvers: match.maxOvers ?? (match.format === 'TEST' ? null : match.format === 'ODI' ? 50 : 20),
+                target: match.target ?? null,
+                winner: match.winner ?? null,
+                result: match.result ?? null,
+                innings,
                 overs,
                 runRate
             };
