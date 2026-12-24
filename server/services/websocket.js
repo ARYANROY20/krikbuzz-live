@@ -118,6 +118,7 @@ export const initializeWebSocket = (server) => {
         type: "connected",
         matchId,
         lastSeq: highWaterSeq,
+        cycleId: latestMatch.cycleId ?? 1,
         status: latestMatch.status,
         currentInnings: latestMatch.currentInnings,
         target: latestMatch.target ?? null,

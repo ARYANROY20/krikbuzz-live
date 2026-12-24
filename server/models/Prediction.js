@@ -8,6 +8,12 @@ const predictionSchema = new mongoose.Schema(
             index: true
         },
 
+        cycleId: {
+            type: Number,
+            default: 1,
+            min: 1
+        },
+
         userId: {
             type: mongoose.Schema.Types.ObjectId,
             ref: 'User',
@@ -50,9 +56,9 @@ const predictionSchema = new mongoose.Schema(
     }
 );
 
-// One prediction per user per over per innings per match.
+// One prediction per user per over per innings per match cycle.
 predictionSchema.index(
-    { matchId: 1, userId: 1, innings: 1, over: 1 },
+    { matchId: 1, cycleId: 1, userId: 1, innings: 1, over: 1 },
     { unique: true }
 );
 

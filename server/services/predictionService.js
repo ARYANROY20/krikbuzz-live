@@ -78,6 +78,9 @@ export const submitPrediction = async ({
 
       const overStarted = await Ball.exists({
         matchId,
+        ...(match.cycleId === undefined || match.cycleId === 1
+          ? { $or: [{ cycleId: 1 }, { cycleId: { $exists: false } }] }
+          : { cycleId: match.cycleId }),
         innings,
         over,
       }).session(session);
@@ -94,6 +97,7 @@ export const submitPrediction = async ({
         [
           {
             matchId,
+            cycleId: match.cycleId ?? 1,
             userId,
             innings,
             over,
@@ -137,12 +141,22 @@ export const calculatePoints = (predictedBucket, actualBucket) => {
 // Evaluate predictions after an over is completed.
 export const evaluateCompletedOver = async ({
   matchId,
+  cycleId,
   innings,
   over,
 }) => {
+  const activeMatch = cycleId === undefined
+    ? await Match.findOne({ matchId }).select("cycleId").lean()
+    : null;
+  const evaluatedCycle = cycleId ?? activeMatch?.cycleId ?? 1;
+  const cycleFilter = evaluatedCycle === 1
+    ? { $or: [{ cycleId: 1 }, { cycleId: { $exists: false } }] }
+    : { cycleId: evaluatedCycle };
+
   // 1. Fetch all deliveries belonging to this over.
   const balls = await Ball.find({
     matchId,
+    ...cycleFilter,
     innings,
     over,
   }).lean();
@@ -171,6 +185,7 @@ export const evaluateCompletedOver = async ({
   // 4. Find predictions that haven't been evaluated.
   const predictions = await Prediction.find({
     matchId,
+    ...cycleFilter,
     innings,
     over,
     isEvaluated: false,
@@ -181,6 +196,7 @@ export const evaluateCompletedOver = async ({
     updateOne: {
       filter: {
         _id: prediction._id,
+        ...cycleFilter,
         isEvaluated: false,
       },
       update: {

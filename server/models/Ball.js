@@ -8,6 +8,12 @@ const ballSchema = new mongoose.Schema(
             index: true
         },
 
+        cycleId: {
+            type: Number,
+            default: 1,
+            min: 1
+        },
+
         innings: {
             type: Number,
             required: true
@@ -79,7 +85,8 @@ const ballSchema = new mongoose.Schema(
     }
 );
 
-// A delivery sequence must be unique within a match.
+// Sequence numbers are global to the externally visible match ID, including
+// across cycles, so the existing replay API remains unambiguous.
 ballSchema.index(
     { matchId: 1, seq: 1 },
     { unique: true }

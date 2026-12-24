@@ -82,6 +82,30 @@ const matchSchema = new mongoose.Schema(
       unique: true,
     },
 
+    // Active run of this externally stable match ID. Balls keep a global seq
+    // across cycles so existing replay clients can resume with `since` alone.
+    cycleId: {
+      type: Number,
+      default: 1,
+      min: 1,
+    },
+
+    cycleStartedAt: {
+      type: Date,
+      default: Date.now,
+    },
+
+    simulatorLeaseToken: {
+      type: String,
+      default: null,
+    },
+
+    simulatorLeaseUntil: {
+      type: Date,
+      default: null,
+    },
+
+
     // Match format configuration.
     format: {
       type: String,

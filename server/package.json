@@ -6,7 +6,10 @@
   "type": "module",
   "scripts": {
     "start": "node server.js",
-    "dev": "node --watch server.js"
+    "dev": "node --watch server.js",
+    "test:integration": "node seed/testMongoIntegration.js",
+    "test:simulator": "node seed/testSimulatorIntegration.js",
+    "migrate:prediction-cycle-index": "node seed/migratePredictionCycleIndex.js"
   },
   "keywords": [],
   "author": "",

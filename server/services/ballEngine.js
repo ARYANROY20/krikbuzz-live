@@ -249,6 +249,7 @@ export const processBall = async (matchId, delivery) => {
         [
           {
             matchId,
+            cycleId: match.cycleId ?? 1,
             innings,
             seq: nextSeq,
             over,
@@ -404,6 +405,7 @@ export const processBall = async (matchId, delivery) => {
         },
         matchState: {
           matchId: match.matchId,
+          cycleId: match.cycleId ?? 1,
           format: match.format,
           maxOvers,
           status: match.status,

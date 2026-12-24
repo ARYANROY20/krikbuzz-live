@@ -51,10 +51,14 @@ const startServer = async () => {
     // Start listening for HTTP and WebSocket connections.
     httpServer.listen(PORT, () => {
       console.log(`Server running on port ${PORT}`);
+      const setting = process.env.DEMO_SIMULATOR_ENABLED?.toLowerCase();
+      const enabled = setting === "true" || (setting !== "false" && process.env.NODE_ENV === "production");
+      if (enabled) {
+        startMatchSimulator("demo");
+      } else {
+        console.log("Demo simulator is disabled (set DEMO_SIMULATOR_ENABLED=true to enable). ");
+      }
     });
-
-    // Start the automatic demo match.
-    //startMatchSimulator("demo");
 
   } catch (error) {
     console.error(`Server startup failed: ${error.message}`);
