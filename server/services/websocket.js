@@ -2,6 +2,7 @@ import { WebSocketServer, WebSocket } from "ws";
 import { URL } from "node:url";
 
 import Match from "../models/Match.js";
+import MatchCycle from "../models/MatchCycle.js";
 import Ball from "../models/Ball.js";
 
 const subscribers = new Map();
@@ -27,6 +28,7 @@ export const initializeWebSocket = (server) => {
 
       matchId = url.searchParams.get("matchId");
       const since = url.searchParams.get("since") ?? "0";
+      const requestedCycle = url.searchParams.get("cycleId");
 
       if (!matchId) {
         sendMessage(socket, {
@@ -60,12 +62,31 @@ export const initializeWebSocket = (server) => {
         return;
       }
 
+      let cycleId = match.cycleId ?? 1;
+      if (requestedCycle !== null) {
+        if (!/^\d+$/.test(requestedCycle) || !Number.isSafeInteger(Number(requestedCycle)) || Number(requestedCycle) < 1) {
+          sendMessage(socket, { type: "error", message: "Invalid cycle ID" });
+          socket.close(1008, "Invalid cycle ID");
+          return;
+        }
+        cycleId = Number(requestedCycle);
+        if (cycleId !== (match.cycleId ?? 1)) {
+          const cycleExists = await MatchCycle.exists({ matchId, cycleId });
+          if (!cycleExists) {
+            sendMessage(socket, { type: "error", message: "Match cycle not found" });
+            socket.close(1008, "Match cycle not found");
+            return;
+          }
+        }
+      }
+
       // Register the subscriber before replay begins.
       // This prevents new deliveries from being missed.
       subscriber = {
         socket,
         replaying: true,
         pending: [],
+        cycleId,
       };
 
       if (!subscribers.has(matchId)) {
@@ -118,7 +139,7 @@ export const initializeWebSocket = (server) => {
         type: "connected",
         matchId,
         lastSeq: highWaterSeq,
-        cycleId: latestMatch.cycleId ?? 1,
+        cycleId: subscriber.cycleId,
         status: latestMatch.status,
         currentInnings: latestMatch.currentInnings,
         target: latestMatch.target ?? null,
@@ -163,18 +184,30 @@ export const initializeWebSocket = (server) => {
   return wss;
 };
 
-const dispatchEvent = (matchId, message) => {
+const dispatchEvent = (matchId, message, cycleId) => {
   const matchSubscribers = subscribers.get(matchId);
 
   if (!matchSubscribers) return;
 
   for (const subscriber of matchSubscribers) {
+    if (cycleId !== undefined && subscriber.cycleId !== cycleId) continue;
     if (subscriber.replaying) {
       subscriber.pending.push(message);
     } else {
       sendMessage(subscriber.socket, message);
     }
   }
+};
+
+// Chat events are private to subscribers of the same match and match cycle.
+// Ball replay and ball fanout stay match-wide with their existing global seq.
+export const broadcastChat = (matchId, cycleId, message) => {
+  dispatchEvent(matchId, {
+    type: "chat",
+    matchId,
+    cycleId,
+    message,
+  }, cycleId);
 };
 
 // Broadcast a newly committed delivery to all fans.

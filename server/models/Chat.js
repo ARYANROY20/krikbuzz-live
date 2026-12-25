@@ -8,6 +8,12 @@ const chatSchema = new mongoose.Schema(
             index: true
         },
 
+        cycleId: {
+            type: Number,
+            required: true,
+            min: 1
+        },
+
         userId: {
             type: mongoose.Schema.Types.ObjectId,
             ref: 'User',
@@ -35,6 +41,8 @@ const chatSchema = new mongoose.Schema(
         timestamps: true
     }
 );
+
+chatSchema.index({ matchId: 1, cycleId: 1, createdAt: -1, _id: -1 });
 
 const Chat = mongoose.model('Chat', chatSchema);
 

@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { CalendarDays, Menu, Radio, Target, Trophy, X } from "lucide-react";
+import {
+  authenticateChatUser,
+  createChatWebSocketUrl,
+  fetchChatHistory,
+  postChatMessage,
+} from "./lib/chatApi.js";
 const match = { india: 186, wickets: 4, australia: 204, balls: 111, limit: 120, probability: 62, partnership: 13, partnershipBalls: 5 };
 const target = match.australia + 1;
 const needed = target - match.india;
@@ -257,23 +263,175 @@ function Stats() {
     <div className="mt-2 flex flex-wrap gap-x-5 gap-y-2 font-semibold"><span className="flex items-center gap-2"><span className="w-5 border-t-2 border-gold" /> India</span><span className="flex items-center gap-2"><span className="w-5 border-t-2 border-dashed border-steel" /> Australia</span></div>
   </section><section className={`${card} p-4 sm:p-5`}><CardTitle icon="pitch">Chase Monitor</CardTitle><dl className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3 sm:text-center">{[["Current run rate", crr], ["Required run rate", rrr], ["Partnership", `${match.partnership} (${match.partnershipBalls})`]].map(([k, v]) => <div key={k} className="flex items-center justify-between gap-3 rounded-sm border border-line px-3 py-2 sm:block sm:p-2"><dt className="text-muted">{k}</dt><dd className="shrink-0 font-display text-3xl font-bold text-ink tabular-nums">{v}</dd></div>)}</dl><p className="mt-3 text-muted">Hardik Pandya and Suryakumar Yadav are batting.</p></section></div>;
 }
-const sampleChat = () => [
-  { ...fans[0], text: "That went miles. This chase is on!", at: new Date(Date.now() - 12e4) },
-  { ...fans[1], text: "Starc needs to nail the yorker here.", at: new Date(Date.now() - 6e4) }
-];
-function FanChat({ messages, send }) {
+const normalizeChatMessage = (message) => ({
+  ...message,
+  id: String(message.id ?? message._id),
+  at: new Date(message.createdAt),
+});
+const mergeChatMessages = (current, incoming) => {
+  const messagesById = new Map(current.map((message) => [message.id, message]));
+  for (const message of incoming) messagesById.set(message.id, normalizeChatMessage(message));
+  return [...messagesById.values()].sort((a, b) =>
+    a.at.valueOf() - b.at.valueOf() || a.id.localeCompare(b.id)
+  ).slice(-50);
+};
+
+function FanChat({ matchId, session, onSessionChange }) {
   const [text, setText] = useState("");
-  function post(e) {
+  const [messages, setMessages] = useState([]);
+  const socketRef = useRef(null);
+  const [cycleId, setCycleId] = useState(null);
+  const cycleRef = useRef(null);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [connection, setConnection] = useState("connecting");
+  const [chatError, setChatError] = useState("");
+  const [sending, setSending] = useState(false);
+  const [authMode, setAuthMode] = useState("login");
+  const [authName, setAuthName] = useState("");
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState("");
+
+  useEffect(() => {
+    let disposed = false;
+    let socket;
+    let reconnectTimer;
+    let reconnectAttempt = 0;
+
+    const loadHistory = async (requestedCycle) => {
+      try {
+        const result = await fetchChatHistory(matchId, requestedCycle ?? undefined);
+        if (disposed) return;
+        if (cycleRef.current !== null && cycleRef.current !== result.cycleId) return;
+        cycleRef.current = result.cycleId;
+        setCycleId(result.cycleId);
+        setMessages((current) => mergeChatMessages(current, result.messages));
+        setChatError("");
+      } catch (error) {
+        if (!disposed) setChatError(error.message || "Unable to load chat history");
+      } finally {
+        if (!disposed) setHistoryLoading(false);
+      }
+    };
+
+    const connect = () => {
+      if (disposed) return;
+      setConnection("connecting");
+      socket = new WebSocket(createChatWebSocketUrl(matchId, cycleRef.current));
+      socketRef.current = socket;
+      socket.onopen = () => { if (!disposed) setConnection("connected"); };
+      socket.onmessage = (event) => {
+        let payload;
+        try { payload = JSON.parse(event.data); } catch { return; }
+        if (payload.type === "connected") {
+          if (cycleRef.current !== null && cycleRef.current !== payload.cycleId) setMessages([]);
+          cycleRef.current = payload.cycleId;
+          setCycleId(payload.cycleId);
+          reconnectAttempt = 0;
+          void loadHistory(payload.cycleId);
+        } else if (payload.type === "chat" && payload.message) {
+          if (cycleRef.current === null || cycleRef.current === payload.cycleId) {
+            cycleRef.current = payload.cycleId;
+            setCycleId(payload.cycleId);
+            setMessages((current) => mergeChatMessages(current, [payload.message]));
+          }
+        } else if (payload.type === "ball" && cycleRef.current !== null
+          && Number(payload.ball?.cycleId) > Number(cycleRef.current)) {
+          const nextCycle = Number(payload.ball.cycleId);
+          cycleRef.current = nextCycle;
+          setCycleId(nextCycle);
+          setMessages([]);
+          setHistoryLoading(true);
+          void loadHistory(nextCycle);
+          socket.close();
+        } else if (payload.type === "error") {
+          setChatError(payload.message || "Chat connection failed");
+        }
+      };
+      socket.onclose = () => {
+        if (disposed) return;
+        if (socketRef.current === socket) socketRef.current = null;
+        setConnection("disconnected");
+        const delay = Math.min(1000 * 2 ** reconnectAttempt, 10_000);
+        reconnectAttempt += 1;
+        reconnectTimer = window.setTimeout(connect, delay);
+      };
+      socket.onerror = () => socket.close();
+    };
+
+    connect();
+    void loadHistory();
+    return () => {
+      disposed = true;
+      window.clearTimeout(reconnectTimer);
+      socketRef.current = null;
+      socket?.close();
+    };
+  }, [matchId]);
+
+  async function authenticate(e) {
     e.preventDefault();
-    if (text.trim()) {
-      send(text.trim());
-      setText("");
+    setAuthBusy(true);
+    setAuthError("");
+    try {
+      const credentials = { email: authEmail, password: authPassword };
+      if (authMode === "signup") credentials.name = authName;
+      const result = await authenticateChatUser(authMode, credentials);
+      onSessionChange({ token: result.token, user: result.user });
+      setAuthPassword("");
+    } catch (error) {
+      setAuthError(error.message || "Unable to authenticate");
+    } finally {
+      setAuthBusy(false);
     }
   }
-  return <section className={`${card} p-4 sm:p-5`}><CardTitle icon="stands" aside={<span className="flex shrink-0 items-center gap-2 whitespace-nowrap text-sm font-semibold text-muted">1,284 tuning in</span>}>Fan Chat</CardTitle>
-    <p className="mt-2 text-muted">Demo chat · your messages stay in this session.</p>
-    <div className="my-3 max-h-[45dvh] space-y-3 overflow-y-auto overscroll-contain border-y border-line py-3 sm:max-h-72" role="log" aria-label="Fan messages">{messages.length ? messages.map((m, i) => <article className="flex items-start gap-2.5" key={i}><span aria-hidden="true" className={`grid size-8 shrink-0 place-items-center rounded-full text-xs font-bold ${m.color}`}>{m.initials}</span><div className="min-w-0 flex-1"><p className="flex flex-wrap items-baseline gap-x-2"><strong className="break-words">{m.name}</strong><time className="text-sm text-muted" dateTime={m.at.toISOString()}>{m.at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time></p><p className="mt-0.5 break-words text-muted">{m.text}</p></div></article>) : <p className="py-3 text-muted">No messages yet. Start the discussion.</p>}</div>
-    <form className="flex gap-2" onSubmit={post}><input aria-label="Fan chat message" value={text} onChange={(e) => setText(e.target.value)} placeholder="Join the discussion…" maxLength={240} className="min-h-11 min-w-0 flex-1 rounded-sm border border-line bg-night px-3 placeholder:text-muted" /><button aria-label="Send message" disabled={!text.trim()} className="min-h-11 shrink-0 rounded-sm border border-line bg-ink px-3 font-semibold text-night enabled:hover:bg-gold disabled:bg-raised disabled:text-muted">Send</button></form>
+  async function send(e) {
+    e.preventDefault();
+    const trimmed = text.trim();
+    if (!trimmed || !session || sending) return;
+    setSending(true);
+    setChatError("");
+    try {
+      const result = await postChatMessage(matchId, trimmed, session.token);
+      if (cycleRef.current !== null && cycleRef.current !== result.chat.cycleId) {
+        cycleRef.current = result.chat.cycleId;
+        setCycleId(result.chat.cycleId);
+        setMessages(mergeChatMessages([], [result.chat]));
+        socketRef.current?.close();
+      } else {
+        setMessages((current) => mergeChatMessages(current, [result.chat]));
+      }
+      setText("");
+    } catch (error) {
+      setChatError(error.message || "Unable to send chat message");
+    } finally {
+      setSending(false);
+    }
+  }
+
+  const connectionLabel = connection === "connected" ? "Live" : connection === "connecting" ? "Connecting" : "Reconnecting";
+  return <section className={`${card} p-4 sm:p-5`}>
+    <CardTitle icon="stands" aside={<span className={`text-sm font-semibold ${connection === "connected" ? "text-lime" : "text-muted"}`} aria-live="polite">{connectionLabel}{cycleId ? ` · Cycle ${cycleId}` : ""}</span>}>Fan Chat</CardTitle>
+    <p className="mt-2 text-muted">Messages are shared with fans watching this match cycle.</p>
+    {chatError && <p className="mt-3 rounded-sm border border-live/50 bg-live/10 px-3 py-2 text-sm text-ink" role="alert">{chatError}</p>}
+    <div className="my-3 max-h-[45dvh] space-y-3 overflow-y-auto overscroll-contain border-y border-line py-3 sm:max-h-72" role="log" aria-label="Fan messages" aria-live="polite">
+      {historyLoading ? <p className="py-3 text-muted" role="status">Loading chat history…</p> : messages.length ? messages.map((message) => <article className="flex items-start gap-2.5" key={message.id}>
+        <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-full bg-raised text-xs font-bold text-lime">{message.userName.slice(0, 2).toUpperCase()}</span>
+        <div className="min-w-0 flex-1"><p className="flex flex-wrap items-baseline gap-x-2"><strong className="break-words">{message.userName}</strong><time className="text-sm text-muted" dateTime={message.at.toISOString()}>{message.at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time></p><p className="mt-0.5 break-words text-muted">{message.text}</p></div>
+      </article>) : <p className="py-3 text-muted">No messages yet. Start the discussion.</p>}
+    </div>
+    {session ? <>
+      <div className="mb-2 flex items-center justify-between gap-3 text-sm text-muted"><span>Signed in as <strong className="text-ink">{session.user.name}</strong></span><button type="button" onClick={() => onSessionChange(null)} className="min-h-9 font-semibold hover:text-lime">Sign out</button></div>
+      <form className="flex gap-2" onSubmit={send}><input aria-label="Fan chat message" value={text} onChange={(e) => setText(e.target.value)} placeholder="Join the discussion…" maxLength={500} className="min-h-11 min-w-0 flex-1 rounded-sm border border-line bg-night px-3 placeholder:text-muted" /><button aria-label="Send message" disabled={!text.trim() || sending} className="min-h-11 shrink-0 rounded-sm border border-line bg-ink px-3 font-semibold text-night enabled:hover:bg-gold disabled:bg-raised disabled:text-muted">{sending ? "Sending" : "Send"}</button></form>
+    </> : <form className="space-y-2" onSubmit={authenticate}>
+      <div className="flex gap-3 text-sm"><button type="button" onClick={() => { setAuthMode("login"); setAuthError(""); }} className={`min-h-9 font-semibold ${authMode === "login" ? "text-lime" : "text-muted"}`}>Sign in</button><button type="button" onClick={() => { setAuthMode("signup"); setAuthError(""); }} className={`min-h-9 font-semibold ${authMode === "signup" ? "text-lime" : "text-muted"}`}>Create account</button></div>
+      {authMode === "signup" && <input aria-label="Name" autoComplete="name" required value={authName} onChange={(e) => setAuthName(e.target.value)} placeholder="Name" className="min-h-11 w-full rounded-sm border border-line bg-night px-3" />}
+      <input aria-label="Email" type="email" autoComplete="email" required value={authEmail} onChange={(e) => setAuthEmail(e.target.value)} placeholder="Email" className="min-h-11 w-full rounded-sm border border-line bg-night px-3" />
+      <input aria-label="Password" type="password" autoComplete={authMode === "signup" ? "new-password" : "current-password"} minLength={authMode === "signup" ? 8 : undefined} required value={authPassword} onChange={(e) => setAuthPassword(e.target.value)} placeholder="Password" className="min-h-11 w-full rounded-sm border border-line bg-night px-3" />
+      {authError && <p className="text-sm text-live" role="alert">{authError}</p>}
+      <button disabled={authBusy} className="min-h-11 w-full rounded-sm bg-ink px-3 font-semibold text-night disabled:opacity-60">{authBusy ? "Please wait…" : authMode === "signup" ? "Create account to chat" : "Sign in to chat"}</button>
+    </form>}
   </section>;
 }
 function App() {
@@ -281,7 +439,7 @@ function App() {
   const [pick, setPick] = useState("");
   const [submitted, setSubmitted] = useState("");
   const [locked, setLocked] = useState(false);
-  const [messages, setMessages] = useState(sampleChat);
+  const [chatSession, setChatSession] = useState(null);
   const [modal, setModal] = useState("matches");
   const dialog = useRef(null);
   const closeButton = useRef(null);
@@ -335,10 +493,6 @@ function App() {
     setLocked((l) => !l);
     e.currentTarget.closest("details")?.removeAttribute("open");
   }}>{locked ? "Unlock predictions" : "Lock predictions"}</button>
-            <button className="min-h-11 w-full border-t border-line text-left hover:text-lime" onClick={(e) => {
-    setMessages((m) => m.length ? [] : sampleChat());
-    e.currentTarget.closest("details")?.removeAttribute("open");
-  }}>{messages.length ? "Preview empty chat" : "Restore sample chat"}</button>
             <label className="block border-t border-line pt-2 text-muted">Feed state<select value={feed} onChange={(e) => {
     setFeed(e.target.value);
     e.currentTarget.closest("details")?.removeAttribute("open");
@@ -387,7 +541,7 @@ function App() {
       {modal === "scorecard" && <Scorecard />}
       {modal === "stats" && <Stats />}
       {modal === "leaderboard" && <Leaderboard full />}
-      {modal === "chat" && <FanChat messages={messages} send={(text) => setMessages((m) => [...m, { name: "You", initials: "JD", text, at: /* @__PURE__ */ new Date(), color: "bg-ink text-night" }])} />}
+      {modal === "chat" && <FanChat matchId="demo" session={chatSession} onSessionChange={setChatSession} />}
     </dialog>
   </>;
 }
