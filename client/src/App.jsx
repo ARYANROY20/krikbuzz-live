@@ -17,6 +17,7 @@ import {
 import { mergeCommentaryEntries } from "./lib/commentary.js";
 import { appendBallEvents, buildMatchView, emptyBallState, getFeedConnectionLabel, getMatchStatusLabel, loadLiveMatch, replayMissedBalls, selectMatchId } from "./lib/liveMatch.js";
 import { createPredictionSubmitter, getLeaderboardState, getPredictionAccess, getPredictionContext, readLeaderboard } from "./lib/predictions.js";
+const PREFERRED_DEMO_MATCH_ID = "ca-vs-cb-t20-2026-12-27";
 const icons = {
   pitch: "M8 3h8v18H8zM6 7h12M6 17h12",
   arrow: "M4 12h15m-6-6 6 6-6 6",
@@ -679,7 +680,7 @@ function App() {
       if (disposed) return;
       const available = Array.isArray(result.matches) ? result.matches : [];
       setMatches(available);
-      setSelectedMatchId((current) => selectMatchId(available, current));
+      setSelectedMatchId((current) => selectMatchId(available, current, PREFERRED_DEMO_MATCH_ID));
       if (!disposed) setMatchesState({ loading: false, error: "" });
     }).catch((error) => {
       if (!disposed) setMatchesState({ loading: false, error: error.message || "Unable to load matches." });
@@ -759,7 +760,7 @@ function App() {
             void fetchMatches().then((result) => {
               if (!disposed && Array.isArray(result.matches)) {
                 setMatches(result.matches);
-                setSelectedMatchId((current) => selectMatchId(result.matches, current));
+                setSelectedMatchId((current) => selectMatchId(result.matches, current, PREFERRED_DEMO_MATCH_ID));
               }
             }).catch(() => {});
           }
@@ -768,7 +769,7 @@ function App() {
           void fetchMatches().then((result) => {
             if (!disposed && Array.isArray(result.matches)) {
               setMatches(result.matches);
-              setSelectedMatchId((current) => selectMatchId(result.matches, current));
+              setSelectedMatchId((current) => selectMatchId(result.matches, current, PREFERRED_DEMO_MATCH_ID));
             }
           }).catch(() => {});
         }
@@ -781,7 +782,7 @@ function App() {
           void fetchMatches().then((result) => {
             if (!disposed && Array.isArray(result.matches)) {
               setMatches(result.matches);
-              setSelectedMatchId((current) => selectMatchId(result.matches, current));
+              setSelectedMatchId((current) => selectMatchId(result.matches, current, PREFERRED_DEMO_MATCH_ID));
             }
           }).catch(() => {});
           if (Number.isSafeInteger(payload.lastSeq) && payload.lastSeq > currentState.lastSeq) void recoverMissedBalls();
@@ -806,7 +807,7 @@ function App() {
       if (disposed) return;
       if (Array.isArray(loaded.matches)) {
         setMatches(loaded.matches);
-        setSelectedMatchId((current) => selectMatchId(loaded.matches, current));
+        setSelectedMatchId((current) => selectMatchId(loaded.matches, current, PREFERRED_DEMO_MATCH_ID));
       }
       if (!loaded.match) {
         feedError = "Match not found.";

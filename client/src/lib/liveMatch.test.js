@@ -46,6 +46,32 @@ test("match selection prefers the newest live match and retains a live selection
   assert.equal(selectMatchId(matches, "completed"), "new-live");
 });
 
+test("configured live demo match wins over newer integration-test matches", () => {
+  const preferredMatchId = "ca-vs-cb-t20-2026-12-27";
+  const matches = [
+    { matchId: preferredMatchId, status: "live", createdAt: "2026-12-26T00:00:00Z" },
+    { matchId: "integration-test-newest", status: "live", createdAt: "2026-12-27T00:00:00Z" },
+  ];
+
+  assert.equal(selectMatchId(matches, "integration-test-newest", preferredMatchId), preferredMatchId);
+});
+
+test("selection falls back when the configured demo is absent or completed", () => {
+  const preferredMatchId = "ca-vs-cb-t20-2026-12-27";
+  const liveMatches = [
+    { matchId: "selected-live", status: "live", createdAt: "2026-12-20T00:00:00Z" },
+    { matchId: "newest-live", status: "live", createdAt: "2026-12-26T00:00:00Z" },
+  ];
+  const withCompletedPreferred = [
+    ...liveMatches,
+    { matchId: preferredMatchId, status: "completed", createdAt: "2026-12-27T00:00:00Z" },
+  ];
+
+  assert.equal(selectMatchId(liveMatches, "selected-live", preferredMatchId), "selected-live");
+  assert.equal(selectMatchId(withCompletedPreferred, "selected-live", preferredMatchId), "selected-live");
+  assert.equal(selectMatchId(withCompletedPreferred, null, preferredMatchId), "newest-live");
+});
+
 test("match selection retains a valid choice when no live match exists", () => {
   const matches = [
     { matchId: "older", status: "completed", createdAt: "2026-12-01T00:00:00Z" },

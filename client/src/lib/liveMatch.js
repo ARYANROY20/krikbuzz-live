@@ -7,10 +7,13 @@ const createdAtTimestamp = (match) => {
   return Number.isNaN(timestamp) ? Number.NEGATIVE_INFINITY : timestamp;
 };
 
-export const selectMatchId = (matches, currentMatchId = null) => {
+export const selectMatchId = (matches, currentMatchId = null, preferredLiveMatchId = null) => {
   const available = Array.isArray(matches) ? matches : [];
   const liveMatches = available.filter((match) => match.status === "live");
   const candidates = liveMatches.length > 0 ? liveMatches : available;
+  const preferredLiveMatch = liveMatches.find((match) => match.matchId === preferredLiveMatchId);
+
+  if (preferredLiveMatch) return preferredLiveMatch.matchId;
 
   if (liveMatches.length > 0 && liveMatches.some((match) => match.matchId === currentMatchId)) {
     return currentMatchId;
