@@ -8,6 +8,8 @@
     "build": "vite build",
     "lint": "eslint .",
     "test:chat": "node --test src/lib/chatApi.test.js",
+    "test:m6": "node --test src/lib/chatApi.test.js src/lib/commentary.test.js",
+    "test:live-match": "node --test src/lib/liveMatch.test.js",
     "preview": "vite preview"
   },
   "dependencies": {

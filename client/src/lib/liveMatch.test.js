@@ -1,0 +1,117 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  appendBallEvents,
+  buildMatchView,
+  emptyBallState,
+  loadLiveMatch,
+  replayMissedBalls,
+} from "./liveMatch.js";
+import { fetchBallHistory, fetchMatches } from "./chatApi.js";
+
+const match = {
+  matchId: "demo",
+  cycleId: 2,
+  currentInnings: 2,
+  format: "T20",
+  maxOvers: 20,
+  target: 201,
+  status: "live",
+  teamA: { name: "India", shortName: "IND" },
+  teamB: { name: "Australia", shortName: "AUS" },
+  innings: [
+    { inningsNumber: 1, battingTeam: "Australia", bowlingTeam: "India", runs: 200, wickets: 5, legalBalls: 120, target: null },
+    { inningsNumber: 2, battingTeam: "India", bowlingTeam: "Australia", runs: 0, wickets: 0, legalBalls: 0, target: 201 },
+  ],
+};
+
+const deliveries = [
+  { matchId: "demo", cycleId: 1, innings: 2, seq: 1, over: 0, ball: 1, batter: "Old", bowler: "Past", runs: 6, extras: 0, extraType: null, totalRuns: 6, isWicket: false },
+  { matchId: "demo", cycleId: 2, innings: 2, seq: 121, over: 0, ball: 1, batter: "A Batter", bowler: "A Bowler", runs: 0, extras: 1, extraType: "wide", totalRuns: 1, isWicket: false },
+  { matchId: "demo", cycleId: 2, innings: 2, seq: 122, over: 0, ball: 1, batter: "A Batter", bowler: "A Bowler", runs: 4, extras: 0, extraType: null, totalRuns: 4, isWicket: false },
+  { matchId: "demo", cycleId: 2, innings: 2, seq: 123, over: 0, ball: 2, batter: "B Batter", bowler: "A Bowler", runs: 1, extras: 1, extraType: "no-ball", totalRuns: 2, isWicket: true, wicketType: "bowled" },
+];
+
+test("initial loading uses match listing and ball history and builds persisted scoreboard", async () => {
+  const calls = [];
+  const loaded = await loadLiveMatch("demo", {
+    getMatches: async () => ({ count: 1, matches: [match] }),
+    getBalls: async (id, since) => { calls.push([id, since]); return { balls: [deliveries[0]] }; },
+  });
+  assert.equal(loaded.match.matchId, "demo");
+  assert.deepEqual(calls, [["demo", 0]]);
+  assert.equal(loaded.ballState.lastSeq, 1);
+  const view = buildMatchView({ ...loaded.match, cycleId: 1 }, loaded.ballState.balls);
+  assert.equal(view.teamScores.find((team) => team.name === "India").score.runs, 6);
+  assert.equal(view.currentInnings.overs, "0.1");
+});
+
+test("persisted ball events update score, wickets, extras, rates, over labels, and innings", () => {
+  const state = appendBallEvents({ ...emptyBallState("demo"), lastSeq: 120 }, deliveries.slice(1));
+  const view = buildMatchView(match, state.balls);
+  assert.equal(view.currentInnings.runs, 7);
+  assert.equal(view.currentInnings.wickets, 1);
+  assert.equal(view.currentInnings.legalBalls, 1);
+  assert.equal(view.currentInnings.overs, "0.1");
+  assert.equal(view.currentInnings.runRate, 42);
+  assert.deepEqual(view.currentInnings.extras, { total: 2, wide: 1, noBall: 1, bye: 0, legBye: 0 });
+  assert.deepEqual(view.latestBalls.map(({ label, outcome }) => [label, outcome]), [["1.1", "1"], ["1.1", "4"], ["1.2", "W"]]);
+  assert.equal(view.innings[0].runs, 200);
+  assert.equal(view.teamScores.find((team) => team.name === "India").score.runs, 7);
+});
+
+test("overs advance only on six legal deliveries and show the active innings", () => {
+  const sixBalls = Array.from({ length: 6 }, (_, index) => ({
+    matchId: "demo", cycleId: 2, innings: 2, seq: index + 1, over: 0, ball: index + 1,
+    batter: "A Batter", bowler: "A Bowler", runs: 1, extras: 0, extraType: null,
+    totalRuns: 1, isWicket: false,
+  }));
+  const view = buildMatchView(match, sixBalls);
+  assert.equal(view.currentInnings.inningsNumber, 2);
+  assert.equal(view.currentInnings.overs, "1.0");
+  assert.equal(view.currentInnings.runs, 6);
+});
+
+test("duplicate sequence events are ignored while the next sequence is applied once", () => {
+  const first = appendBallEvents({ ...emptyBallState("demo"), lastSeq: 120 }, [deliveries[1]]);
+  const duplicate = { ...deliveries[1], totalRuns: 99 };
+  const updated = appendBallEvents(first, [duplicate, deliveries[2]]);
+  assert.equal(updated.lastSeq, 122);
+  assert.deepEqual(updated.balls.map((ball) => ball.seq), [121, 122]);
+  assert.equal(buildMatchView(match, updated.balls).currentInnings.runs, 5);
+});
+
+test("sequence gaps wait for missed-ball replay and resume from the global seq", async () => {
+  const initial = { matchId: "demo", balls: [deliveries[1]], lastSeq: 121 };
+  const outOfOrder = appendBallEvents(initial, [deliveries[3]]);
+  assert.equal(outOfOrder.lastSeq, 121);
+  let since;
+  const replayed = await replayMissedBalls("demo", outOfOrder, async (_id, requestedSince) => {
+    since = requestedSince;
+    return { balls: deliveries.slice(2, 4) };
+  });
+  assert.equal(since, 121);
+  assert.equal(replayed.lastSeq, 123);
+  assert.deepEqual(replayed.balls.map((ball) => ball.seq), [121, 122, 123]);
+});
+
+test("missing match returns an explicit empty state and network errors surface", async () => {
+  const empty = await loadLiveMatch("demo", { getMatches: async () => ({ matches: [] }) });
+  assert.equal(empty.match, null);
+  assert.equal(empty.ballState.lastSeq, 0);
+  await assert.rejects(loadLiveMatch("demo", { getMatches: async () => { throw new Error("offline"); } }), /offline/);
+});
+
+test("match and ball clients use the existing response routes and since sequence", async () => {
+  const calls = [];
+  const fetchImpl = async (url) => {
+    calls.push(String(url));
+    return { ok: true, json: async () => calls.length === 1 ? { count: 1, matches: [match] } : { balls: [deliveries[2]] } };
+  };
+  const listed = await fetchMatches({ fetchImpl });
+  const replay = await fetchBallHistory("demo", 121, { fetchImpl });
+  assert.equal(listed.matches[0].matchId, "demo");
+  assert.equal(replay.balls[0].seq, 122);
+  assert.match(calls[0], /\/api\/matches$/);
+  assert.match(calls[1], /\/api\/matches\/demo\/balls\?since=121$/);
+});

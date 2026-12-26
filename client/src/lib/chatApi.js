@@ -4,6 +4,7 @@ export const requestJson = async (path, {
   method = "GET",
   body,
   token,
+  signal,
   fetchImpl = globalThis.fetch,
 } = {}) => {
   const headers = { Accept: "application/json" };
@@ -13,6 +14,7 @@ export const requestJson = async (path, {
   const response = await fetchImpl(`${API_BASE_URL}${path}`, {
     method,
     headers,
+    ...(signal ? { signal } : {}),
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   let payload;
@@ -26,10 +28,30 @@ export const requestJson = async (path, {
   return payload;
 };
 
+export const fetchMatches = (options = {}) => requestJson("/api/matches", options);
+
+export const fetchBallHistory = (matchId, since = 0, options = {}) => {
+  const safeSince = Number.isSafeInteger(since) && since >= 0 ? since : 0;
+  return requestJson(
+    `/api/matches/${encodeURIComponent(matchId)}/balls?since=${safeSince}`,
+    options,
+  );
+};
+
 export const fetchChatHistory = (matchId, cycleId, options = {}) => {
   const cycleQuery = cycleId === undefined ? "" : `?cycleId=${encodeURIComponent(cycleId)}`;
   return requestJson(`/api/matches/${encodeURIComponent(matchId)}/chat${cycleQuery}`, options);
 };
+
+export const fetchCommentaryHistory = (matchId, cycleId, options = {}) => {
+  const cycleQuery = cycleId === undefined ? "" : `?cycleId=${encodeURIComponent(cycleId)}`;
+  return requestJson(`/api/matches/${encodeURIComponent(matchId)}/commentary${cycleQuery}`, options);
+};
+
+export const askMatchQuestion = (matchId, question, options = {}) => requestJson(
+  `/api/matches/${encodeURIComponent(matchId)}/ask`,
+  { ...options, method: "POST", body: { question } },
+);
 
 export const postChatMessage = (matchId, text, token, options = {}) => requestJson(
   `/api/matches/${encodeURIComponent(matchId)}/chat`,
@@ -42,9 +64,14 @@ export const authenticateChatUser = (mode, credentials, options = {}) => request
 );
 
 export const createChatWebSocketUrl = (matchId, cycleId) => {
+  return createMatchWebSocketUrl(matchId, cycleId);
+};
+
+export const createMatchWebSocketUrl = (matchId, cycleId, since) => {
   const url = new URL("/ws", API_BASE_URL);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   url.searchParams.set("matchId", matchId);
   if (cycleId !== undefined && cycleId !== null) url.searchParams.set("cycleId", String(cycleId));
+  if (since !== undefined && Number.isSafeInteger(since) && since >= 0) url.searchParams.set("since", String(since));
   return url.toString();
 };

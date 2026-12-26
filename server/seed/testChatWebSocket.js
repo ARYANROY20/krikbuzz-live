@@ -5,7 +5,7 @@ import WebSocket from "ws";
 import Match from "../models/Match.js";
 import MatchCycle from "../models/MatchCycle.js";
 import Ball from "../models/Ball.js";
-import { broadcastBall, broadcastChat, initializeWebSocket } from "../services/websocket.js";
+import { broadcastBall, broadcastChat, broadcastCommentary, initializeWebSocket } from "../services/websocket.js";
 
 const waitFor = async (predicate, timeoutMs = 2000) => {
   const end = Date.now() + timeoutMs;
@@ -62,6 +62,20 @@ test("chat delivery is match- and cycle-scoped while ball replay/fanout remain m
     assert.equal(events[1].some((entry) => entry.type === "chat"), false);
     assert.equal(events[2].some((entry) => entry.type === "chat"), false);
     assert.deepEqual(events[0].find((entry) => entry.type === "chat").message, chat);
+
+    const commentaryEvent = {
+      cycleId: 1,
+      seq: 3,
+      commentary: { text: "A grounded delivery note.", createdAt: "2026-01-01T00:00:00.000Z" },
+    };
+    broadcastCommentary("room-a", commentaryEvent);
+    await waitFor(() => events[0].some((entry) => entry.type === "commentary"));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.deepEqual(events[0].find((entry) => entry.type === "commentary"), {
+      type: "commentary", matchId: "room-a", ...commentaryEvent,
+    });
+    assert.equal(events[1].some((entry) => entry.type === "commentary"), false);
+    assert.equal(events[2].some((entry) => entry.type === "commentary"), false);
 
     broadcastBall("room-a", { matchId: "room-a", cycleId: 2, seq: 3, innings: 1 });
     await waitFor(() => events[0].some((entry) => entry.type === "ball" && entry.seq === 3)

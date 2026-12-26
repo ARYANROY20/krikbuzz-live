@@ -1,8 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  askMatchQuestion,
   authenticateChatUser,
   createChatWebSocketUrl,
+  createMatchWebSocketUrl,
+  fetchCommentaryHistory,
   fetchChatHistory,
   postChatMessage,
 } from "./chatApi.js";
@@ -16,6 +19,23 @@ test("chat history request targets the selected cycle", async () => {
   });
   assert.equal(call[0], "http://localhost:5000/api/matches/demo%20room/chat?cycleId=4");
   assert.equal(result.cycleId, 4);
+});
+
+test("commentary history requests the selected cycle and Ask posts only the question", async () => {
+  let historyCall;
+  const history = await fetchCommentaryHistory("demo room", 5, {
+    fetchImpl: async (...args) => { historyCall = args; return ok({ cycleId: 5, commentary: [] }); },
+  });
+  assert.equal(historyCall[0], "http://localhost:5000/api/matches/demo%20room/commentary?cycleId=5");
+  assert.equal(history.cycleId, 5);
+
+  let askCall;
+  await askMatchQuestion("demo", "Who scored most?", {
+    fetchImpl: async (...args) => { askCall = args; return ok({ answer: "A Batter." }); },
+  });
+  assert.equal(askCall[0], "http://localhost:5000/api/matches/demo/ask");
+  assert.equal(askCall[1].method, "POST");
+  assert.deepEqual(JSON.parse(askCall[1].body), { question: "Who scored most?" });
 });
 
 test("chat submission includes the bearer token and only the message text", async () => {
@@ -39,6 +59,11 @@ test("existing authentication API and WebSocket cycle URL are reused", async () 
   assert.equal(url.pathname, "/ws");
   assert.equal(url.searchParams.get("matchId"), "demo");
   assert.equal(url.searchParams.get("cycleId"), "5");
+  const liveUrl = new URL(createMatchWebSocketUrl("demo"));
+  assert.equal(liveUrl.searchParams.get("matchId"), "demo");
+  assert.equal(liveUrl.searchParams.has("cycleId"), false);
+  const resumedUrl = new URL(createMatchWebSocketUrl("demo", undefined, 42));
+  assert.equal(resumedUrl.searchParams.get("since"), "42");
 });
 
 test("rejected API response preserves the safe status and message", async () => {

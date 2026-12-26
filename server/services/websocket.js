@@ -86,6 +86,7 @@ export const initializeWebSocket = (server) => {
         socket,
         replaying: true,
         pending: [],
+        pendingCommentary: [],
         cycleId,
       };
 
@@ -146,6 +147,10 @@ export const initializeWebSocket = (server) => {
         winner: latestMatch.winner ?? null,
         result: latestMatch.result ?? null,
       });
+
+      // Commentary has its own queue so it cannot alter ball replay ordering.
+      for (const event of subscriber.pendingCommentary) sendMessage(socket, event);
+      subscriber.pendingCommentary = [];
 
       console.log(
         `WebSocket connected: ${matchId}, since=${sinceSeq}, replayed=${missedBalls.length}`
@@ -217,6 +222,25 @@ export const broadcastBall = (matchId, event) => {
     seq: event.seq,
     ball: event,
   });
+};
+
+// Commentary is cycle-scoped and uses a separate replay handoff queue.
+export const broadcastCommentary = (matchId, event) => {
+  const message = {
+    type: "commentary",
+    matchId,
+    cycleId: event.cycleId,
+    seq: event.seq,
+    commentary: event.commentary,
+  };
+  const matchSubscribers = subscribers.get(matchId);
+  if (!matchSubscribers) return;
+
+  for (const subscriber of matchSubscribers) {
+    if (subscriber.cycleId !== event.cycleId) continue;
+    if (subscriber.replaying) subscriber.pendingCommentary.push(message);
+    else sendMessage(subscriber.socket, message);
+  }
 };
 
 // Broadcast an innings transition event (e.g. innings 1 -> innings 2).

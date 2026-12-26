@@ -1,18 +1,18 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CalendarDays, Menu, Radio, Target, Trophy, X } from "lucide-react";
 import {
+  askMatchQuestion,
   authenticateChatUser,
   createChatWebSocketUrl,
+  createMatchWebSocketUrl,
+  fetchMatches,
+  fetchCommentaryHistory,
   fetchChatHistory,
   postChatMessage,
 } from "./lib/chatApi.js";
-const match = { india: 186, wickets: 4, australia: 204, balls: 111, limit: 120, probability: 62, partnership: 13, partnershipBalls: 5 };
-const target = match.australia + 1;
-const needed = target - match.india;
-const ballsLeft = match.limit - match.balls;
-const overs = `${Math.floor(match.balls / 6)}.${match.balls % 6}`;
-const crr = (match.india / match.balls * 6).toFixed(1);
-const rrr = (needed / ballsLeft * 6).toFixed(2);
+import { mergeCommentaryEntries } from "./lib/commentary.js";
+import { appendBallEvents, buildMatchView, emptyBallState, loadLiveMatch, replayMissedBalls } from "./lib/liveMatch.js";
+const DEMO_MATCH_ID = "demo";
 const icons = {
   pitch: "M8 3h8v18H8zM6 7h12M6 17h12",
   arrow: "M4 12h15m-6-6 6 6-6 6",
@@ -41,14 +41,6 @@ function Logo() {
     <span className="font-display text-[22px] leading-none font-extrabold whitespace-nowrap italic min-[360px]:text-[24px] min-[380px]:text-[29px]">KRIKBUZZ <span className="text-lime">LIVE</span></span>
   </span>;
 }
-function Flag({ country, size = "large" }) {
-  const india = country === "IND";
-  return <span className={`grid shrink-0 place-items-center overflow-hidden rounded-full border bg-[#101c30] ${size === "large" ? "size-10 border-white/35 sm:size-13" : "size-6 border-white/25"}`} aria-hidden="true">
-    <svg className="size-full" viewBox="0 0 60 60">
-      {india ? <><path fill="#ff993d" d="M0 0h60v20H0z" /><path fill="#fff" d="M0 20h60v20H0z" /><path fill="#15934b" d="M0 40h60v20H0z" /><circle cx="30" cy="30" r="7.2" stroke="#192b81" strokeWidth="1.5" fill="none" /><path d="M23 30h14m-7-7v14m-5-12 10 10m0-10L25 35" stroke="#192b81" strokeWidth=".9" /></> : <><path fill="#152757" d="M0 0h60v60H0z" /><path d="m2 5 27 19m0-19L2 24" stroke="#fff" strokeWidth="5" /><path d="m2 5 27 19m0-19L2 24" stroke="#e34c64" strokeWidth="1.8" /><path d="M16 3v24M1 15h30" stroke="#fff" strokeWidth="8" /><path d="M16 3v24M1 15h30" stroke="#e34c64" strokeWidth="4" />{[[17, 40, 4.2], [44, 14, 3], [50, 31, 3], [35, 34, 3], [44, 47, 3]].map(([x, y, r]) => <path key={x + y} fill="#fff" d={`M${x} ${y - r}l${r * 0.33} ${r * 0.66} ${r * 0.72} ${r * 0.12} -${r * 0.52} ${r * 0.5} ${r * 0.12} ${r * 0.75} -${r * 0.65} -${r * 0.35} -${r * 0.65} ${r * 0.35} ${r * 0.12} -${r * 0.75} -${r * 0.52} -${r * 0.5} ${r * 0.72} -${r * 0.12}Z`} />)}</>}
-    </svg>
-  </span>;
-}
 const card = "rounded-sm border border-line bg-panel";
 const caps = "text-xs font-bold tracking-[0.14em] uppercase";
 const frame = "mx-auto w-full max-w-[1560px] px-4 sm:px-9 xl:px-15";
@@ -58,139 +50,240 @@ function LiveDot() {
 function CardTitle({ icon, children, aside }) {
   return <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-2 gap-y-1.5"><h2 className="flex min-w-0 items-center gap-2.5 font-display text-[20px] leading-none font-bold tracking-[.025em] uppercase sm:text-[23px]"><Icon name={icon} className="text-muted" />{children}</h2>{aside}</div>;
 }
-const commentary = [
-  { ball: "18.3", run: "6", title: "Six into the night.", text: `A massive strike over long-on. India brings the equation down to ${needed} from ${ballsLeft}.`, by: "Starc to Hardik", seconds: 19 },
-  { ball: "18.2", run: "4", title: "Four through cover.", text: "A touch too full from Starc. Hardik threads it between cover and mid-off.", by: "Starc to Hardik", seconds: 48 },
-  { ball: "18.1", run: "1", title: "One to start the over.", text: "Surya works the ball to deep midwicket and gets Hardik on strike.", by: "Starc to Suryakumar", seconds: 78 },
-  { ball: "17.6", run: "2", title: "Sharp running for two.", text: "Hardik finds the gap at deep cover and makes it back comfortably.", by: "Hazlewood to Hardik", seconds: 130 },
-  { ball: "17.5", run: "0", title: "Beaten outside off.", text: "Hazlewood takes the pace off and finds a little grip.", by: "Hazlewood to Hardik", seconds: 161 },
-  { ball: "17.4", run: "W", title: "Dube falls at deep square.", text: "A shorter ball draws the pull, and the catch is taken on the rope.", by: "Hazlewood to Dube", seconds: 205 }
-];
-const lastSix = [...commentary].reverse();
-const snapshotTime = Date.now();
-const batting = [
-  ["Rohit Sharma", 38, 25, 4, 2],
-  ["Shubman Gill", 24, 18, 3, 0],
-  ["Virat Kohli", 39, 25, 4, 1],
-  ["Shivam Dube", 42, 22, 2, 3],
-  ["Suryakumar Yadav*", 26, 17, 2, 1],
-  ["Hardik Pandya*", 12, 4, 1, 1]
-];
-const bowling = [["Mitchell Starc", "3.3", 0, 39, 1, "11.14"], ["Josh Hazlewood", "4.0", 0, 35, 1, "8.75"], ["Pat Cummins", "4.0", 0, 38, 1, "9.50"], ["Adam Zampa", "4.0", 0, 37, 1, "9.25"], ["Glenn Maxwell", "3.0", 0, 37, 0, "12.33"]];
 const fans = [
   { name: "CoverDriveKing", initials: "CK", points: "2,480", color: "bg-raised text-gold" },
   { name: "YorkerQueen", initials: "YQ", points: "2,310", color: "bg-raised text-steel" },
   { name: "CricketNerd", initials: "CN", points: "2,185", color: "bg-raised text-ink" }
 ];
-const insight = "India\u2019s acceleration through the middle overs has changed the equation. Australia needs a wicket before the next over.";
-const suggestedQuestion = "Why is India ahead in this chase?";
-function answer(q) {
-  if (/strike rate|fastest/i.test(q)) {
-    const [name, runs, faced] = batting.reduce((best, next) => next[1] / next[2] > best[1] / best[2] ? next : best);
-    return `${name.replace("*", "")} leads the India scorecard with a strike rate of ${(runs / faced * 100).toFixed(2)}: ${runs} runs off ${faced} balls.`;
-  }
-  if (/required|run rate|rrr/i.test(q)) return `India\u2019s required rate is ${rrr} runs per over, compared with a current rate of ${crr}.`;
-  if (/how many|target|balls|need/i.test(q)) return `India needs ${needed} runs from ${ballsLeft} balls to reach the target of ${target}, with ${10 - match.wickets} wickets in hand.`;
-  if (/who.*win|probability|ahead|chance|insight/i.test(q)) return `India has a ${match.probability}% win probability in this snapshot. ${insight} The unbeaten pair has put on ${match.partnership} off ${match.partnershipBalls} balls.`;
-  return `I can explain this match snapshot: the chase, the required rate, win probability, or the batting scorecard. India is ${match.india}/${match.wickets} after ${overs} overs.`;
-}
-function Hero({ feed }) {
+const suggestedQuestion = "Who scored the most runs in this innings?";
+function Hero({ feed, matchView, loading, error }) {
   const [photo, setPhoto] = useState("/krikbuzz-night-broadcast.png");
-  const live = feed === "Live" || feed === "Empty commentary";
+  const live = feed === "connected";
+  const connectionLabel = feed === "connected" ? "Live" : feed === "connecting" ? "Connecting" : feed === "reconnecting" ? "Reconnecting" : "Feed disconnected";
+  const current = matchView?.currentInnings;
+  const primaryTeam = matchView?.teamScores.find((team) => team.name === current?.battingTeam) ?? matchView?.teamScores[0];
+  const opposingTeam = matchView?.teamScores.find((team) => team.name !== primaryTeam?.name);
+  const needed = matchView?.target ? Math.max(0, matchView.target - (current?.runs ?? 0)) : null;
+  const maxBalls = Number.isInteger(matchView?.maxOvers) ? matchView.maxOvers * 6 : null;
+  const ballsLeft = maxBalls === null || !current ? null : Math.max(0, maxBalls - current.legalBalls);
   return <section id="live" aria-label="Live match broadcast" className="relative isolate overflow-hidden bg-[#101910]">
     {photo && <img src={photo} alt="" fetchPriority="high" onError={() => setPhoto(photo === "/krikbuzz-stadium.png" ? null : "/krikbuzz-stadium.png")} className="absolute inset-0 -z-20 size-full object-cover object-[64%_center] md:object-[center_58%]" />}
     <div className="absolute inset-0 -z-10 bg-[linear-gradient(90deg,#090b0af0_0%,#090b0ac0_65%,#090b0a80_100%),linear-gradient(0deg,#090b0ae6_0%,transparent_70%)] md:bg-[linear-gradient(90deg,#090b0ae8_0%,#090b0a8c_45%,#090b0a12_80%),linear-gradient(0deg,#090b0ad9_0%,transparent_65%)]" />
     <div className={`${frame} flex min-h-[403px] flex-col justify-between pb-5 pt-7 sm:min-h-[466px] sm:pb-7 sm:pt-9`}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <span className={`${caps} flex items-center gap-2 border border-lime/55 bg-night/70 px-2.5 py-1.5 text-lime`}>{live ? <><LiveDot /> Live</> : "Demo feed"}</span>
-        <span className={`${caps} text-ink`}>T20 World Cup <span className="mx-1 text-muted">/</span> Super 8</span>
+        <span className={`${caps} flex items-center gap-2 border ${live ? "border-lime/55 text-lime" : "border-gold/55 text-gold"} bg-night/70 px-2.5 py-1.5`} role="status">{live && <LiveDot />}{connectionLabel}</span>
+        {matchView && <span className={`${caps} text-ink`}>{matchView.format ?? "Match"} <span className="mx-1 text-muted">/</span> {matchView.status}</span>}
       </div>
-      {feed === "Loading" ? <p className="flex flex-1 items-center gap-3 text-ink" role="status"><LiveDot /> Loading scoreboard…</p> : <div className="mt-6 flex flex-col justify-between gap-5 lg:flex-row lg:items-end">
+      {loading ? <p className="mt-8 text-ink" role="status">Loading match scoreboard…</p> : error ? <p className="mt-8 text-live" role="alert">{error}</p> : !matchView ? <p className="mt-8 text-muted" role="status">No match data is available.</p> : <div className="mt-6 flex flex-col justify-between gap-5 lg:flex-row lg:items-end">
           <div className="min-w-0">
-            {!live && <p role="status" className="mb-2 text-gold">{feed === "Disconnected" ? "Feed disconnected. Showing the last score." : "Reconnecting to the demo feed\u2026"}</p>}
-            <h1 className="flex flex-wrap items-center gap-x-3 gap-y-1 font-display text-[clamp(2rem,4.4vw,4.35rem)] leading-[.94] font-bold uppercase"><span>India</span><span className="font-editorial text-[.48em] font-medium lowercase italic text-lime">vs</span><span>Australia</span></h1>
+            {!live && <p role="status" className="mb-2 text-gold">{feed === "connecting" ? "Connecting to the live feed\u2026" : feed === "reconnecting" ? "Reconnecting to the live feed\u2026" : "Feed disconnected. Showing the last score."}</p>}
+            <h1 className="flex flex-wrap items-center gap-x-3 gap-y-1 font-display text-[clamp(2rem,4.4vw,4.35rem)] leading-[.94] font-bold uppercase"><span>{primaryTeam?.name}</span><span className="font-editorial text-[.48em] font-medium lowercase italic text-lime">vs</span><span>{opposingTeam?.name}</span></h1>
             <div className="mt-3 flex flex-wrap items-end gap-x-4 gap-y-2 sm:gap-x-7">
-              <div className="flex items-center gap-2 self-start pt-2 sm:pt-5"><Flag country="IND" size="small" /><span className={`${caps} text-ink`}>IND</span></div>
-              <p className="font-display text-[clamp(4.75rem,18vw,13.75rem)] leading-[.78] font-extrabold tracking-[-.03em] text-lime tabular-nums sm:text-[clamp(6rem,16vw,13.75rem)] sm:leading-[.73]">{match.india}<span className="text-[.69em] tracking-[-.025em] text-ink">/{match.wickets}</span></p>
+              <div className="flex items-center gap-2 self-start pt-2 sm:pt-5"><span className={`${caps} text-ink`}>{primaryTeam?.shortName}</span></div>
+              <p className="font-display text-[clamp(4.75rem,18vw,13.75rem)] leading-[.78] font-extrabold tracking-[-.03em] text-lime tabular-nums sm:text-[clamp(6rem,16vw,13.75rem)] sm:leading-[.73]">{primaryTeam?.score.runs ?? 0}<span className="text-[.69em] tracking-[-.025em] text-ink">/{primaryTeam?.score.wickets ?? 0}</span></p>
             </div>
             <dl className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-3 sm:gap-7">
-              <div className="flex items-baseline gap-2"><dt className={`${caps} order-last text-muted`}>Overs</dt><dd className="font-display text-[28px] leading-none font-bold sm:text-[34px]">{overs}</dd></div>
-              <div className="flex items-baseline gap-2 border-l border-white/35 pl-5 sm:pl-7"><dt className={`${caps} text-muted`}>Target</dt><dd className="font-display text-[28px] leading-none font-bold sm:text-[34px]">{target}</dd></div>
+              <div className="flex items-baseline gap-2"><dt className={`${caps} order-last text-muted`}>Overs</dt><dd className="font-display text-[28px] leading-none font-bold sm:text-[34px]">{current?.overs ?? "0.0"}</dd></div>
+              {matchView.target !== null && <div className="flex items-baseline gap-2 border-l border-white/35 pl-5 sm:pl-7"><dt className={`${caps} text-muted`}>Target</dt><dd className="font-display text-[28px] leading-none font-bold sm:text-[34px]">{matchView.target}</dd></div>}
+              <div className="flex items-baseline gap-2 border-l border-white/35 pl-5 sm:pl-7"><dt className={`${caps} text-muted`}>Run rate</dt><dd className="font-display text-[28px] leading-none font-bold sm:text-[34px]">{(current?.runRate ?? 0).toFixed(2)}</dd></div>
             </dl>
           </div>
           <div className="w-fit max-w-full border-l-2 border-lime bg-night/80 py-2 pr-3 pl-3 lg:border-r-2 lg:border-l-0 lg:pr-4 lg:pl-5 lg:text-right">
-            <p className="flex flex-wrap items-center gap-2 font-semibold lg:justify-end"><Flag country="AUS" size="small" /> AUS <span className="font-display text-[25px] leading-none lg:text-3xl">{match.australia}/7</span></p>
-            <p className="mt-1 hidden text-sm text-muted lg:block">Melbourne Cricket Ground</p>
+            <p className="flex flex-wrap items-center gap-2 font-semibold lg:justify-end">{opposingTeam?.shortName} <span className="font-display text-[25px] leading-none lg:text-3xl">{opposingTeam?.score.runs ?? 0}/{opposingTeam?.score.wickets ?? 0}</span></p>
+            {opposingTeam && <p className="mt-1 text-sm text-muted">{opposingTeam.score.overs} overs · RR {opposingTeam.score.runRate.toFixed(2)}</p>}
           </div>
         </div>}
     </div>
-    {feed !== "Loading" && <div className="bg-lime text-night"><div className={`${frame} flex min-h-[58px] items-center justify-between gap-4 py-2 sm:min-h-[63px]`}><p className="font-display text-[clamp(1.4rem,3vw,2.35rem)] leading-[1.1] font-extrabold tracking-[.035em] uppercase sm:leading-none">India needs {needed} runs from {ballsLeft} balls</p><span className={`${caps} hidden shrink-0 items-center gap-3 sm:flex`}><span className="h-px w-9 bg-night/55" /> Second innings</span></div></div>}
+    {matchView && needed !== null && <div className="bg-lime text-night"><div className={`${frame} flex min-h-[58px] items-center justify-between gap-4 py-2 sm:min-h-[63px]`}><p className="font-display text-[clamp(1.4rem,3vw,2.35rem)] leading-[1.1] font-extrabold tracking-[.035em] uppercase sm:leading-none">{primaryTeam?.name} needs {needed} runs{ballsLeft === null ? " to reach the target" : ` from ${ballsLeft} balls`}</p><span className={`${caps} hidden shrink-0 items-center gap-3 sm:flex`}><span className="h-px w-9 bg-night/55" /> Innings {current?.inningsNumber}</span></div></div>}
   </section>;
 }
-function CurrentOver() {
+function CurrentOver({ matchView, loading, error }) {
+  const deliveries = matchView?.latestBalls ?? [];
   return <section className="border-b border-line bg-panel" aria-labelledby="deliveries-heading">
     <div className={`${frame} grid items-center gap-4 py-4 md:grid-cols-[minmax(178px,0.75fr)_2fr] lg:grid-cols-[minmax(228px,0.8fr)_2fr_auto] lg:gap-7`}>
-      <div className="min-w-0"><p className={`${caps} text-muted`}>The chase / 01</p><h2 id="deliveries-heading" className="mt-1 font-display text-2xl leading-none font-bold uppercase lg:text-3xl">The last six deliveries</h2></div>
-      <ol className="grid min-w-0 grid-cols-6 divide-x divide-line">{lastSix.map(({ ball, run }, i) => <li key={ball} aria-label={`${ball}: ${run === "W" ? "wicket" : `${run} runs`}${i === 5 ? ", latest delivery" : ""}`} className="flex min-w-0 flex-col items-center gap-1.5 px-0.5 sm:flex-row sm:justify-center sm:gap-1.5 lg:gap-3">
-        <span className={`font-display text-lg font-semibold tabular-nums lg:text-xl ${i === 5 ? "text-lime" : "text-muted"}`}>{ball}</span>
-        <span className={`grid size-8 shrink-0 place-items-center rounded-full border font-display text-xl leading-none font-bold sm:size-9 ${run === "6" ? "border-lime bg-lime text-night" : run === "4" ? "border-lime text-lime" : run === "W" ? "border-live/75 bg-live/10 text-live" : "border-line text-ink"}`}>{run}</span>
-      </li>)}</ol>
-      <span className={`${caps} hidden whitespace-nowrap border-l border-line pl-5 text-lime lg:block`}>Latest: six</span>
+      <div className="min-w-0"><p className={`${caps} text-muted`}>{matchView?.currentInnings ? `Innings ${matchView.currentInnings.inningsNumber}` : "Ball feed"}</p><h2 id="deliveries-heading" className="mt-1 font-display text-2xl leading-none font-bold uppercase">Last six deliveries</h2></div>
+      {loading ? <p className="col-span-2 text-muted" role="status">Loading ball feed…</p> : error ? <p className="col-span-2 text-live" role="alert">{error}</p> : deliveries.length === 0 ? <p className="col-span-2 text-muted" role="status">No deliveries recorded for this innings yet.</p> : <ol className="grid min-w-0 grid-cols-6 divide-x divide-line">{deliveries.map(({ seq, label, outcome }, i) => <li key={seq} aria-label={`${label}: ${outcome === "W" ? "wicket" : `${outcome} runs`}${i === deliveries.length - 1 ? ", latest delivery" : ""}`} className="flex min-w-0 flex-col items-center gap-1.5 px-0.5 sm:flex-row sm:justify-center sm:gap-1.5 lg:gap-3">
+        <span className={`font-display text-lg font-semibold tabular-nums lg:text-xl ${i === deliveries.length - 1 ? "text-lime" : "text-muted"}`}>{label}</span>
+        <span className={`grid size-8 shrink-0 place-items-center rounded-full border font-display text-xl leading-none font-bold sm:size-9 ${outcome === "6" ? "border-lime bg-lime text-night" : outcome === "4" ? "border-lime text-lime" : outcome === "W" ? "border-live/75 bg-live/10 text-live" : "border-line text-ink"}`}>{outcome}</span>
+      </li>)}</ol>}
+      {deliveries.length > 0 && <span className={`${caps} hidden whitespace-nowrap border-l border-line pl-5 text-lime lg:block`}>Seq {deliveries.at(-1).seq}</span>}
     </div>
   </section>;
 }
-function Commentary({ empty }) {
+function Commentary({ matchId, onConnectionChange }) {
   const [expanded, setExpanded] = useState(false);
+  const [entries, setEntries] = useState([]);
+  const [cycleId, setCycleId] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [connection, setConnection] = useState("connecting");
+  const [error, setError] = useState("");
+  const cycleRef = useRef(null);
+  const lastSeqRef = useRef(Number.MAX_SAFE_INTEGER);
+
+  useEffect(() => {
+    let disposed = false;
+    let socket;
+    let reconnectTimer;
+    let reconnectAttempt = 0;
+    let historyRequest = 0;
+    cycleRef.current = null;
+    const updateConnection = (value) => {
+      setConnection(value);
+      onConnectionChange?.(value);
+    };
+
+    const loadHistory = async (requestedCycle) => {
+      const requestNumber = ++historyRequest;
+      try {
+        const result = await fetchCommentaryHistory(matchId, requestedCycle);
+        if (disposed || requestNumber !== historyRequest) return;
+        if (cycleRef.current !== null && cycleRef.current !== result.cycleId) return;
+        cycleRef.current = result.cycleId;
+        setCycleId(result.cycleId);
+        setEntries((current) => mergeCommentaryEntries(
+          current.filter((entry) => entry.matchId === matchId && entry.cycleId === result.cycleId),
+          result.commentary ?? [],
+        ));
+        setError("");
+        if (Number.isSafeInteger(result.lastSeq) && result.lastSeq >= 0) lastSeqRef.current = result.lastSeq;
+        return result;
+      } catch (requestError) {
+        if (!disposed && requestNumber === historyRequest) {
+          setError(requestError.message || "Unable to load match commentary.");
+        }
+        return null;
+      } finally {
+        if (!disposed && requestNumber === historyRequest) setLoading(false);
+      }
+    };
+
+    const connect = () => {
+      if (disposed) return;
+      updateConnection(reconnectAttempt === 0 ? "connecting" : "reconnecting");
+      socket = new WebSocket(createMatchWebSocketUrl(matchId, undefined, lastSeqRef.current));
+      socket.onopen = () => { if (!disposed) updateConnection("connected"); };
+      socket.onmessage = (event) => {
+        if (disposed) return;
+        let payload;
+        try { payload = JSON.parse(event.data); } catch { return; }
+        if (payload.type === "connected" && payload.matchId === matchId && Number.isSafeInteger(payload.cycleId)) {
+          if (Number.isSafeInteger(payload.lastSeq) && payload.lastSeq >= 0) lastSeqRef.current = payload.lastSeq;
+          if (cycleRef.current !== payload.cycleId) {
+            cycleRef.current = payload.cycleId;
+            setCycleId(payload.cycleId);
+            setEntries([]);
+          }
+          reconnectAttempt = 0;
+          void loadHistory(payload.cycleId);
+        } else if (payload.type === "ball" && payload.ball?.matchId === matchId && Number.isSafeInteger(payload.seq)) {
+          lastSeqRef.current = Math.max(lastSeqRef.current, payload.seq);
+        } else if (
+          payload.type === "commentary" &&
+          payload.matchId === matchId &&
+          payload.cycleId === cycleRef.current &&
+          payload.commentary
+        ) {
+          const incoming = {
+            matchId: payload.matchId,
+            cycleId: payload.cycleId,
+            seq: payload.seq,
+            text: payload.commentary.text,
+            createdAt: payload.commentary.createdAt,
+          };
+          setEntries((current) => mergeCommentaryEntries(current, [incoming]));
+          setError("");
+        }
+      };
+      socket.onerror = () => { if (!disposed) updateConnection("reconnecting"); };
+      socket.onclose = () => {
+        if (disposed) return;
+        updateConnection("reconnecting");
+        const delay = Math.min(500 * (2 ** Math.min(reconnectAttempt, 4)), 8_000);
+        reconnectAttempt += 1;
+        reconnectTimer = window.setTimeout(connect, delay);
+      };
+    };
+
+    void loadHistory().then(() => {
+      if (!disposed) connect();
+    });
+    return () => {
+      disposed = true;
+      window.clearTimeout(reconnectTimer);
+      socket?.close();
+    };
+  }, [matchId, onConnectionChange]);
+
+  const visibleEntries = expanded ? entries : entries.slice(-3);
   return <section aria-labelledby="commentary-heading">
-    <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2"><h2 id="commentary-heading" className="font-display text-[clamp(2.25rem,4vw,3.5rem)] leading-none font-extrabold uppercase">Live ball-by-ball</h2><span className={`${caps} flex items-center gap-2 text-muted`}><span className="size-1.5 bg-lime" /> Commentary feed</span></div>
-    {empty ? <p className="border-t border-line py-8 text-muted" role="status">No commentary yet. Ball-by-ball updates will appear here.</p> : <>
+    <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2"><h2 id="commentary-heading" className="font-display text-[clamp(2.25rem,4vw,3.5rem)] leading-none font-extrabold uppercase">Live ball-by-ball</h2><span className={`${caps} flex items-center gap-2 text-muted`}><span aria-hidden="true" className={`size-1.5 ${connection === "connected" ? "bg-lime" : "bg-gold"}`} /> AI commentary: {connection === "connected" ? "connected" : connection === "connecting" ? "connecting" : "reconnecting"}{cycleId ? ` / Cycle ${cycleId}` : ""}</span></div>
+    {loading && entries.length === 0 && <p className="border-t border-line py-5 text-muted" role="status">Loading commentary history…</p>}
+    {error && <p className="border-t border-line py-4 text-live" role="alert">{error}</p>}
+    {!loading && entries.length === 0 && !error && <p className="border-t border-line py-8 text-muted" role="status">No AI commentary yet. New delivery notes will appear here.</p>}
+    {entries.length > 0 && <>
       <div id="commentary-entries" className="divide-y divide-line border-y border-line">
-        {commentary.slice(0, expanded ? commentary.length : 3).map((entry, i) => {
-    const time = new Date(snapshotTime - entry.seconds * 1e3);
-    return <article key={entry.ball} className={`grid grid-cols-[3.1rem_minmax(0,1fr)] items-start gap-3 py-4 sm:grid-cols-[5.1rem_minmax(0,1fr)] sm:gap-5 ${i === 0 ? "border-l-2 border-lime bg-panel pr-3 pl-3 sm:pr-5 sm:pl-4" : "pr-3 pl-3 sm:pr-0 sm:pl-4"}`}>
-            <div><p className={`font-display text-[29px] leading-none font-bold tabular-nums sm:text-[38px] ${i === 0 ? "text-lime" : "text-ink"}`}>{entry.ball}</p><time dateTime={time.toISOString()} className="mt-2 block text-xs text-muted">{time.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}</time></div>
-            <div className="min-w-0"><p className={`${caps} break-words ${i === 0 ? "text-lime" : "text-muted"}`}>{entry.run === "6" ? "Six runs" : entry.run === "4" ? "Four runs" : entry.run === "W" ? "Wicket" : entry.run === "1" ? "Single" : `${entry.run} runs`} <span className="text-muted">/ {entry.by}</span></p><h3 className={`mt-2 break-words ${i === 0 ? "font-editorial text-[clamp(1.8rem,4vw,3.3rem)] leading-none font-medium italic" : "text-base font-bold"}`}>{entry.title}</h3><p className="mt-1.5 break-words text-sm leading-relaxed text-muted">{entry.text}</p></div>
+        {visibleEntries.map((entry, index) => {
+          const createdAt = new Date(entry.createdAt);
+          const validDate = Number.isFinite(createdAt.valueOf());
+          return <article key={`${entry.matchId}:${entry.cycleId}:${entry.seq}`} className={`grid grid-cols-[4rem_minmax(0,1fr)] items-start gap-3 py-4 sm:grid-cols-[5.1rem_minmax(0,1fr)] sm:gap-5 ${index === 0 ? "border-l-2 border-lime bg-panel pr-3 pl-3 sm:pr-5 sm:pl-4" : "pr-3 pl-3 sm:pr-0 sm:pl-4"}`}>
+            <div><p className="font-display text-[22px] leading-none font-bold tabular-nums text-lime sm:text-[28px]">#{entry.seq}</p>{validDate && <time dateTime={createdAt.toISOString()} className="mt-2 block text-xs text-muted">{createdAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}</time>}</div>
+            <p className="min-w-0 break-words text-sm leading-relaxed text-ink sm:text-base">{entry.text}</p>
           </article>;
-  })}
+        })}
       </div>
-      <button onClick={() => setExpanded(!expanded)} aria-expanded={expanded} aria-controls="commentary-entries" className="mt-2 flex min-h-11 items-center gap-2 font-semibold text-ink hover:text-lime">{expanded ? "Show fewer deliveries" : "Full commentary"} <Icon name={expanded ? "down" : "arrow"} size={16} className={expanded ? "rotate-180" : ""} /></button>
+      {entries.length > 3 && <button onClick={() => setExpanded(!expanded)} aria-expanded={expanded} aria-controls="commentary-entries" className="mt-2 flex min-h-11 items-center gap-2 font-semibold text-ink hover:text-lime">{expanded ? "Show latest three" : "Full commentary"} <Icon name={expanded ? "down" : "arrow"} size={16} className={expanded ? "rotate-180" : ""} /></button>}
     </>}
   </section>;
 }
-function MatchPulse({ open }) {
+function MatchPulse({ open, matchView }) {
+  const current = matchView?.currentInnings;
+  const ballsLeft = matchView?.maxOvers ? Math.max(0, matchView.maxOvers * 6 - (current?.legalBalls ?? 0)) : null;
+  const needed = matchView?.target ? Math.max(0, matchView.target - (current?.runs ?? 0)) : null;
+  const requiredRate = needed !== null && ballsLeft > 0 ? (needed * 6 / ballsLeft).toFixed(2) : "—";
+  const values = [current ? current.runRate.toFixed(2) : "—", requiredRate, matchView?.target ?? "Not set"];
   return <section aria-labelledby="pulse-heading">
     <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2"><h2 id="pulse-heading" className="font-display text-[clamp(2.25rem,4vw,3.5rem)] leading-none font-extrabold uppercase">Match pulse</h2><span className={`${caps} text-muted`}>Chase data</span></div>
     <dl className="divide-y divide-line border-y border-line">
-      {[["Current run rate", crr], ["Required run rate", rrr], ["Partnership", `${match.partnership} (${match.partnershipBalls})`]].map(([label, value], i) => <div className="flex items-center justify-between gap-2 py-2.5" key={label}><dt className="min-w-0 text-muted">{label}</dt><dd className={`shrink-0 font-display text-3xl leading-none font-bold tabular-nums ${i === 1 ? "text-gold" : ""}`}>{value}</dd></div>)}
+      {["Current run rate", "Required run rate", "Target"].map((label, i) => <div className="flex items-center justify-between gap-2 py-2.5" key={label}><dt className="min-w-0 text-muted">{label}</dt><dd className={`shrink-0 font-display text-3xl leading-none font-bold tabular-nums ${i === 1 ? "text-gold" : ""}`}>{values[i]}</dd></div>)}
     </dl>
-    <div className="mt-5">
-      <div className="flex flex-wrap items-baseline justify-between gap-1"><h3 className={`${caps} text-ink`}>Win probability</h3><span className="text-sm text-muted">Model estimate</span></div>
-      <div className="my-3 flex flex-wrap justify-between gap-2">
-        {[["IND", match.probability, "text-lime"], ["AUS", 100 - match.probability, "text-steel"]].map(([team, pct, tone], i) => <div className={`flex items-baseline gap-2 ${i ? "flex-row-reverse" : ""}`} key={team}><span className={`${caps} text-muted`}>{team}</span><strong className={`font-display text-[44px] leading-none font-bold ${tone}`}>{pct}%</strong></div>)}
-      </div>
-      <div className="flex h-3 gap-0.5" role="img" aria-label={`Win probability: India ${match.probability}%, Australia ${100 - match.probability}%`}><div className="bg-lime" style={{ flex: match.probability }} /><div className="bg-[repeating-linear-gradient(135deg,#a8bcb4,#a8bcb4_3px,#596b61_3px,#596b61_5px)]" style={{ flex: 100 - match.probability }} /></div>
-    </div>
+    <p className="mt-4 text-sm text-muted">Win probability and current partnership are not included in persisted match data.</p>
     <button className="mt-3 flex min-h-11 items-center gap-2 font-semibold hover:text-lime" onClick={open}>Explore run progression <Icon name="arrow" size={16} /></button>
   </section>;
-}
-function Insight() {
+}function Insight({ matchId }) {
   const [question, setQuestion] = useState("");
-  const [activeQuestion, setActiveQuestion] = useState("");
-  const [reply, setReply] = useState("");
+  const [reply, setReply] = useState(null);
+  const [answerError, setAnswerError] = useState("");
   const [thinking, setThinking] = useState(false);
+  const requestId = useRef(0);
+  const pending = useRef(false);
+  const currentMatchId = useRef(matchId);
   useEffect(() => {
-    if (!activeQuestion || !thinking) return;
-    const id = window.setTimeout(() => {
-      setReply(answer(activeQuestion));
-      setThinking(false);
-    }, 550);
-    return () => window.clearTimeout(id);
-  }, [activeQuestion, thinking]);
-  function ask(text) {
-    if (!text.trim() || thinking) return;
-    setActiveQuestion(text.trim());
+    currentMatchId.current = matchId;
+  }, [matchId]);
+
+  async function ask(text) {
+    const normalized = text.trim();
+    if (!normalized || pending.current) return;
+    pending.current = true;
+    const activeRequest = ++requestId.current;
+    const requestedMatchId = matchId;
+    setReply(null);
+    setAnswerError("");
     setQuestion("");
     setThinking(true);
+    try {
+      const result = await askMatchQuestion(requestedMatchId, normalized);
+      if (activeRequest === requestId.current && currentMatchId.current === requestedMatchId) {
+        setReply({ matchId: requestedMatchId, question: normalized, answer: result.answer });
+      }
+    } catch (error) {
+      if (activeRequest === requestId.current && currentMatchId.current === requestedMatchId) {
+        setAnswerError(error.message || "Unable to get an answer. Please try again.");
+      }
+    } finally {
+      pending.current = false;
+      if (activeRequest === requestId.current) setThinking(false);
+    }
   }
   return <section id="intelligence" aria-labelledby="insight-heading" className="border-y border-line bg-[#151c10]">
     <div className={`${frame} grid gap-6 py-8 sm:py-12 lg:grid-cols-[0.85fr_1.15fr] lg:items-center lg:gap-14`}>
@@ -199,17 +292,21 @@ function Insight() {
         <h2 id="insight-heading" className="mt-4 font-display text-[clamp(2.8rem,6vw,6.25rem)] leading-[.83] font-extrabold uppercase">The match,<br /><span className="font-editorial text-[.9em] font-medium lowercase italic text-lime">decoded.</span></h2>
       </div>
       <div className="min-w-0">
-        <p className="font-editorial text-[clamp(1.6rem,3vw,2.55rem)] leading-[1.1]">{insight}</p>
+        <p className="font-editorial text-[clamp(1.6rem,3vw,2.55rem)] leading-[1.1]">Ask about the persisted scorecard, deliveries, or innings.</p>
         <form onSubmit={(e) => {
     e.preventDefault();
     ask(question);
   }} className="mt-5 grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 border-b border-lime/50">
           <label className={`${caps} col-span-2 text-lime`} htmlFor="ask-match">Ask the Match</label>
-          <input id="ask-match" placeholder="What changed the chase?" value={question} onChange={(e) => setQuestion(e.target.value)} maxLength={240} className="min-h-12 min-w-0 bg-transparent placeholder:text-muted" />
+          <input id="ask-match" placeholder="Who scored the most runs?" value={question} onChange={(e) => setQuestion(e.target.value)} maxLength={500} className="min-h-12 min-w-0 bg-transparent placeholder:text-muted" />
           <button aria-label="Submit match question" className="grid size-12 place-items-center text-lime enabled:hover:text-ink disabled:text-muted" disabled={thinking || !question.trim()}><Icon name="arrow" size={22} /></button>
         </form>
         <button type="button" onClick={() => ask(suggestedQuestion)} disabled={thinking} className="min-h-11 py-2 text-left text-sm text-muted enabled:hover:text-lime">Try: {suggestedQuestion}</button>
-        <div aria-live="polite">{thinking ? <p className="mt-2 text-lime">Reading the match…</p> : reply && <div className="mt-2 border-l border-lime pl-3"><p className={`${caps} break-words text-lime`}>{activeQuestion}</p><p className="mt-1 break-words text-sm leading-relaxed">{reply}</p></div>}</div>
+        <div aria-live="polite">
+          {thinking && <p className="mt-2 text-lime" role="status">Checking the stored match data…</p>}
+          {answerError && <p className="mt-2 text-live" role="alert">{answerError}</p>}
+          {reply?.matchId === matchId && <div className="mt-2 border-l border-lime pl-3"><p className={`${caps} break-words text-lime`}>{reply.question}</p><p className="mt-1 break-words text-sm leading-relaxed">{reply.answer}</p></div>}
+        </div>
       </div>
     </div>
   </section>;
@@ -245,25 +342,36 @@ function Leaderboard({ open, full = false }) {
 function ScoreTable({ heads, rows }) {
   return <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[380px] table-fixed border-collapse text-center text-sm sm:min-w-0"><thead><tr className="border-y border-line bg-raised text-muted">{heads.map((head, i) => <th className={i === 0 ? "w-[36%] px-2 py-2 text-left font-semibold sm:w-[38%]" : "whitespace-nowrap px-1 py-2 font-semibold"} key={head} scope="col">{head}</th>)}</tr></thead><tbody className="divide-y divide-line">{rows.map(([name, ...figures]) => <tr key={name}><th scope="row" className="break-words px-2 py-2.5 text-left font-semibold">{name}</th>{figures.map((figure, i) => <td key={i} className={`whitespace-nowrap px-1 tabular-nums ${i === 0 ? "font-bold text-ink" : "text-muted"}`}>{figure}</td>)}</tr>)}</tbody></table></div>;
 }
-function Scorecard() {
-  return <div className="space-y-4"><section className={`${card} p-4 sm:p-5`}><CardTitle icon="list" aside={<Flag country="IND" size="small" />}>India Batting</CardTitle><ScoreTable heads={["Batter", "R", "B", "4s", "6s", "SR"]} rows={batting.map(([n, r, b, f, s]) => [n, r, b, f, s, (r / b * 100).toFixed(0)])} /><p className="mt-3 text-muted">Extras: 5 · Total: {match.india}/{match.wickets} ({overs} ov) · * Not out</p></section>
-  <section className={`${card} p-4 sm:p-5`}><CardTitle icon="list" aside={<Flag country="AUS" size="small" />}>Australia Bowling</CardTitle><ScoreTable heads={["Bowler", "O", "M", "R", "W", "Econ"]} rows={bowling.map((row) => [...row])} /></section></div>;
+function Scorecard({ matchView, loading, error }) {
+  if (loading) return <p className="py-8 text-muted" role="status">Loading innings scorecard…</p>;
+  if (error) return <p className="py-8 text-live" role="alert">{error}</p>;
+  if (!matchView) return <p className="py-8 text-muted" role="status">No match scorecard is available.</p>;
+  if (matchView.innings.length === 0) return <p className="py-8 text-muted" role="status">No innings have been recorded for this match.</p>;
+  return <div className="space-y-4">{matchView.innings.map((innings) => <section key={innings.inningsNumber} className={`${card} p-4 sm:p-5`}>
+    <CardTitle icon="list" aside={<span className={`${caps} text-muted`}>{innings.overs} overs · RR {innings.runRate.toFixed(2)}</span>}>{innings.battingTeam} Batting</CardTitle>
+    {innings.batters.length ? <ScoreTable heads={["Batter", "R", "B", "4s", "6s", "SR"]} rows={innings.batters.map((batter) => [batter.name, batter.runs, batter.balls, batter.fours, batter.sixes, batter.strikeRate.toFixed(1)])} /> : <p className="py-5 text-muted" role="status">No batter figures recorded for this innings.</p>}
+    <p className="mt-3 text-muted">{innings.extras ? <>Extras: {innings.extras.total} (Wd {innings.extras.wide}, Nb {innings.extras.noBall}, B {innings.extras.bye}, Lb {innings.extras.legBye})</> : "Extras: not available from ball history"} · Total: {innings.runs}/{innings.wickets} ({innings.overs} ov)</p>
+    <h3 className={`${caps} mt-5 text-muted`}>{innings.bowlingTeam} Bowling</h3>
+    {innings.bowlers.length ? <ScoreTable heads={["Bowler", "O", "M", "R", "W", "Econ"]} rows={innings.bowlers.map((bowler) => [bowler.name, bowler.overs, bowler.maidens, bowler.runs, bowler.wickets, bowler.economy.toFixed(2)])} /> : <p className="py-4 text-muted" role="status">No bowling figures recorded for this innings.</p>}
+  </section>)}</div>;
 }
-const progression = [[0, 0], [3, 27], [6, 49], [9, 76], [12, 108], [15, 136], [16, 148], [17, 162], [18, 175], [18.5, match.india]];
-const firstInnings = [[0, 0], [3, 28], [6, 63], [9, 86], [12, 113], [15, 148], [18, 179], [20, match.australia]];
-const plot = (points) => points.map(([x, y]) => `${49 + x * 21.5},${168 - y * 0.68}`).join(" ");
-function Stats() {
+function Stats({ matchView }) {
+  if (!matchView) return <p className="py-8 text-muted" role="status">No match statistics are available.</p>;
+  const allPoints = matchView.innings.flatMap((innings) => innings.progression ?? []);
+  const maxOver = Math.max(20, ...allPoints.map((point) => point.over));
+  const maxRuns = Math.max(50, ...allPoints.map((point) => point.runs));
+  const plot = (points) => points.map(({ over, runs }) => `${49 + over * (430 / maxOver)},${168 - runs * (140 / maxRuns)}`).join(" ");
+  const hasDeliveries = matchView.innings.some((innings) => innings.progression?.length > 1);
   return <div className="space-y-4"><section className={`${card} p-4 sm:p-5`}>
     <CardTitle icon="chart">Run Progression</CardTitle><p className="mt-1 text-muted">Cumulative runs by over</p>
-    <svg viewBox="0 0 510 194" className="mt-3 h-auto w-full" role="img" aria-label={`India ${match.india} after ${overs} overs, Australia ${match.australia} after 20 overs`}>
-      {[0, 50, 100, 150, 200].map((n) => <g key={n}><path d={`M49 ${168 - n * 0.68}H479`} className="stroke-line" /><text x="45" y={172 - n * 0.68} textAnchor="end" className="fill-muted text-[24px] sm:text-[17px]">{n}</text></g>)}
-      {[0, 5, 10, 15, 20].map((n) => <text key={n} x={49 + n * 21.5} y="191" textAnchor="middle" className="fill-muted text-[24px] sm:text-[17px]">{n}</text>)}
-      <polyline points={plot(firstInnings)} className="stroke-steel" strokeWidth="3" strokeDasharray="5 4" fill="none" strokeLinejoin="round" /><polyline points={plot(progression)} className="stroke-gold" strokeWidth="3" fill="none" strokeLinejoin="round" /><circle cx={49 + 18.5 * 21.5} cy={168 - match.india * 0.68} r="5" className="fill-gold" />
-    </svg>
-    <div className="mt-2 flex flex-wrap gap-x-5 gap-y-2 font-semibold"><span className="flex items-center gap-2"><span className="w-5 border-t-2 border-gold" /> India</span><span className="flex items-center gap-2"><span className="w-5 border-t-2 border-dashed border-steel" /> Australia</span></div>
-  </section><section className={`${card} p-4 sm:p-5`}><CardTitle icon="pitch">Chase Monitor</CardTitle><dl className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3 sm:text-center">{[["Current run rate", crr], ["Required run rate", rrr], ["Partnership", `${match.partnership} (${match.partnershipBalls})`]].map(([k, v]) => <div key={k} className="flex items-center justify-between gap-3 rounded-sm border border-line px-3 py-2 sm:block sm:p-2"><dt className="text-muted">{k}</dt><dd className="shrink-0 font-display text-3xl font-bold text-ink tabular-nums">{v}</dd></div>)}</dl><p className="mt-3 text-muted">Hardik Pandya and Suryakumar Yadav are batting.</p></section></div>;
-}
-const normalizeChatMessage = (message) => ({
+    {!hasDeliveries ? <p className="py-8 text-muted" role="status">No delivery progression has been recorded.</p> : <svg viewBox="0 0 510 194" className="mt-3 h-auto w-full" role="img" aria-label={`Run progression for ${matchView.teamA.name} and ${matchView.teamB.name}`}>
+      {[0, 1, 2, 3].map((step) => { const value = Math.round(maxRuns * step / 3); return <g key={step}><path d={`M49 ${168 - value * (140 / maxRuns)}H479`} className="stroke-line" /><text x="45" y={172 - value * (140 / maxRuns)} textAnchor="end" className="fill-muted text-[24px] sm:text-[17px]">{value}</text></g>; })}
+      {[0, 5, 10, 15, 20].map((over) => <text key={over} x={49 + over * (430 / maxOver)} y="191" textAnchor="middle" className="fill-muted text-[24px] sm:text-[17px]">{over}</text>)}
+      {matchView.innings.map((innings, index) => <polyline key={innings.inningsNumber} points={plot(innings.progression ?? [])} className={index % 2 ? "stroke-steel" : "stroke-gold"} strokeWidth="3" fill="none" strokeLinejoin="round" />)}
+    </svg>}
+    <div className="mt-2 flex flex-wrap gap-x-5 gap-y-2 font-semibold">{matchView.innings.map((innings, index) => <span className="flex items-center gap-2" key={innings.inningsNumber}><span className={`w-5 border-t-2 ${index % 2 ? "border-steel" : "border-gold"}`} /> {innings.battingTeam}</span>)}</div>
+  </section><section className={`${card} p-4 sm:p-5`}><CardTitle icon="pitch">Chase Monitor</CardTitle><dl className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3 sm:text-center">{[["Current run rate", matchView.currentInnings?.runRate.toFixed(2) ?? "—"], ["Required run rate", matchView.target && matchView.maxOvers ? ((Math.max(0, matchView.target - matchView.currentInnings.runs) * 6) / Math.max(1, matchView.maxOvers * 6 - matchView.currentInnings.legalBalls)).toFixed(2) : "—"], ["Target", matchView.target ?? "Not set"]].map(([label, value]) => <div key={label} className="flex items-center justify-between gap-3 rounded-sm border border-line px-3 py-2 sm:block sm:p-2"><dt className="text-muted">{label}</dt><dd className="shrink-0 font-display text-3xl font-bold text-ink tabular-nums">{value}</dd></div>)}</dl></section></div>;
+}const normalizeChatMessage = (message) => ({
   ...message,
   id: String(message.id ?? message._id),
   at: new Date(message.createdAt),
@@ -435,7 +543,16 @@ function FanChat({ matchId, session, onSessionChange }) {
   </section>;
 }
 function App() {
-  const [feed, setFeed] = useState("Live");
+  const [matches, setMatches] = useState([]);
+  const [selectedMatchId, setSelectedMatchId] = useState(DEMO_MATCH_ID);
+  const [matchesState, setMatchesState] = useState({ loading: true, error: "" });
+  const { loading: matchesLoading, error: matchesError } = matchesState;
+  const [retryMatches, setRetryMatches] = useState(0);
+  const [liveState, setLiveState] = useState({ ...emptyBallState(DEMO_MATCH_ID), loading: true, connection: "connecting", error: "" });
+  const selectedMatch = matches.find((item) => item.matchId === selectedMatchId) ?? null;
+  const matchView = useMemo(() => buildMatchView(selectedMatch, liveState.balls), [selectedMatch, liveState.balls]);
+  const liveLoading = liveState.matchId !== selectedMatchId || liveState.loading;
+  const liveConnection = liveState.matchId === selectedMatchId ? liveState.connection : "connecting";
   const [pick, setPick] = useState("");
   const [submitted, setSubmitted] = useState("");
   const [locked, setLocked] = useState(false);
@@ -447,13 +564,143 @@ function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButton = useRef(null);
   useEffect(() => {
+    let disposed = false;
+    fetchMatches().then((result) => {
+      if (disposed) return;
+      const available = Array.isArray(result.matches) ? result.matches : [];
+      setMatches(available);
+      setSelectedMatchId((current) => available.some((item) => item.matchId === current)
+        ? current
+        : available.find((item) => item.matchId === DEMO_MATCH_ID)?.matchId ?? available[0]?.matchId ?? DEMO_MATCH_ID);
+      if (!disposed) setMatchesState({ loading: false, error: "" });
+    }).catch((error) => {
+      if (!disposed) setMatchesState({ loading: false, error: error.message || "Unable to load matches." });
+    });
+    return () => { disposed = true; };
+  }, [retryMatches]);
+
+  useEffect(() => {
+    if (matchesLoading || matchesError) return undefined;
+    let disposed = false;
+    let socket;
+    let reconnectTimer;
+    let reconnectAttempt = 0;
+    let currentState = emptyBallState(selectedMatchId);
+    let syncPromise = null;
+    const pendingBalls = new Map();
+    let connection = "connecting";
+    let knownCycleId = 1;
+    let feedError = "";
+    const publish = (patch = {}) => {
+      if (Object.hasOwn(patch, "error")) feedError = patch.error;
+      if (!disposed) setLiveState({ ...currentState, loading: false, connection, error: feedError, ...patch });
+    };
+    const drain = () => {
+      while (pendingBalls.has(currentState.lastSeq + 1)) {
+        const ball = pendingBalls.get(currentState.lastSeq + 1);
+        pendingBalls.delete(ball.seq);
+        currentState = appendBallEvents(currentState, [ball]);
+      }
+      publish();
+    };
+    const recoverMissedBalls = () => {
+      if (syncPromise) return syncPromise;
+      syncPromise = replayMissedBalls(selectedMatchId, currentState)
+        .then((result) => { if (!disposed) { currentState = appendBallEvents(currentState, result.balls); drain(); } })
+        .catch((error) => {
+          if (!disposed) {
+            feedError = error.message || "Unable to replay missed deliveries.";
+            publish();
+          }
+        })
+        .finally(() => { syncPromise = null; });
+      return syncPromise;
+    };
+    const ingest = (balls) => {
+      for (const ball of balls) {
+        if (ball?.matchId === selectedMatchId && Number.isSafeInteger(ball.seq) && ball.seq > currentState.lastSeq) pendingBalls.set(ball.seq, ball);
+      }
+      drain();
+      if (pendingBalls.size && Math.min(...pendingBalls.keys()) > currentState.lastSeq + 1) void recoverMissedBalls();
+    };
+    const connect = () => {
+      if (disposed) return;
+      connection = reconnectAttempt === 0 ? "connecting" : "reconnecting";
+      publish();
+      socket = new WebSocket(createMatchWebSocketUrl(selectedMatchId, undefined, currentState.lastSeq));
+      socket.onmessage = (event) => {
+        if (disposed) return;
+        let payload;
+        try { payload = JSON.parse(event.data); } catch { return; }
+        if (payload.type === "ball" && payload.ball?.matchId === selectedMatchId) {
+          ingest([payload.ball]);
+          if (Number.isSafeInteger(payload.ball.cycleId) && payload.ball.cycleId !== knownCycleId) {
+            knownCycleId = payload.ball.cycleId;
+            void fetchMatches().then((result) => {
+              if (!disposed && Array.isArray(result.matches)) setMatches(result.matches);
+            }).catch(() => {});
+          }
+        }
+        if (payload.type === "innings_transition" || payload.type === "match_completed") {
+          void fetchMatches().then((result) => {
+            if (!disposed && Array.isArray(result.matches)) setMatches(result.matches);
+          }).catch(() => {});
+        }
+        if (payload.type === "connected" && payload.matchId === selectedMatchId) {
+          connection = "connected";
+          reconnectAttempt = 0;
+          feedError = "";
+          if (Number.isSafeInteger(payload.cycleId)) knownCycleId = payload.cycleId;
+          publish();
+          void fetchMatches().then((result) => {
+            if (!disposed && Array.isArray(result.matches)) setMatches(result.matches);
+          }).catch(() => {});
+          if (Number.isSafeInteger(payload.lastSeq) && payload.lastSeq > currentState.lastSeq) void recoverMissedBalls();
+        }
+        if (payload.type === "error") {
+          connection = "reconnecting";
+          publish({ error: payload.message || "Match feed connection failed." });
+        }
+      };
+      socket.onerror = () => { if (!disposed) { connection = "reconnecting"; publish(); } };
+      socket.onclose = () => {
+        if (disposed) return;
+        connection = "disconnected";
+        publish();
+        const delay = Math.min(500 * 2 ** Math.min(reconnectAttempt, 4), 8000);
+        reconnectAttempt += 1;
+        reconnectTimer = window.setTimeout(connect, delay);
+      };
+    };
+
+    loadLiveMatch(selectedMatchId).then((loaded) => {
+      if (disposed) return;
+      if (Array.isArray(loaded.matches)) setMatches(loaded.matches);
+      if (!loaded.match) {
+        feedError = "Match not found.";
+        setLiveState({ ...currentState, loading: false, connection: "disconnected", error: "Match not found." });
+        return;
+      }
+      currentState = loaded.ballState;
+      feedError = "";
+      publish();
+      connect();
+    }).catch((error) => {
+      if (disposed) return;
+      connection = "reconnecting";
+      feedError = error.message || "Unable to load persisted deliveries.";
+      setLiveState({ ...currentState, loading: false, connection, error: feedError });
+      connect();
+    });
+    return () => {
+      disposed = true;
+      window.clearTimeout(reconnectTimer);
+      socket?.close();
+    };
+  }, [matchesLoading, matchesError, selectedMatchId, retryMatches]);
+  useEffect(() => {
     if (dialog.current?.open) closeButton.current?.focus();
   }, [modal]);
-  useEffect(() => {
-    if (feed !== "Reconnecting") return;
-    const id = window.setTimeout(() => setFeed("Live"), 3500);
-    return () => window.clearTimeout(id);
-  }, [feed]);
   useEffect(() => {
     if (!menuOpen) return;
     function onKeyDown(e) {
@@ -493,10 +740,6 @@ function App() {
     setLocked((l) => !l);
     e.currentTarget.closest("details")?.removeAttribute("open");
   }}>{locked ? "Unlock predictions" : "Lock predictions"}</button>
-            <label className="block border-t border-line pt-2 text-muted">Feed state<select value={feed} onChange={(e) => {
-    setFeed(e.target.value);
-    e.currentTarget.closest("details")?.removeAttribute("open");
-  }} className="mt-1 min-h-11 w-full border border-line bg-night px-2 text-ink">{["Live", "Loading", "Disconnected", "Reconnecting", "Empty commentary"].map((s) => <option key={s}>{s}</option>)}</select></label>
           </div>
         </details>
         <button ref={menuButton} type="button" aria-label={menuOpen ? "Close navigation menu" : "Open navigation menu"} aria-expanded={menuOpen} aria-controls="mobile-nav" onClick={(e) => { e.currentTarget.closest("header")?.querySelector("details")?.removeAttribute("open"); setMenuOpen((o) => !o); }} className={`grid size-11 shrink-0 place-items-center border transition-colors hover:text-lime md:hidden ${menuOpen ? "border-lime/60 bg-raised text-lime" : "border-line bg-raised/60 text-ink"}`}>{menuOpen ? <X size={20} strokeWidth={1.75} aria-hidden="true" /> : <Menu size={20} strokeWidth={1.75} aria-hidden="true" />}</button>
@@ -504,13 +747,13 @@ function App() {
       </div>
     </header>
     <main>
-      <Hero feed={feed} />
-      <CurrentOver />
+      <Hero feed={liveConnection} matchView={matchView} loading={matchesLoading || (!matchesError && liveLoading)} error={matchesError || liveState.error} />
+      <CurrentOver matchView={matchView} loading={matchesLoading || (!matchesError && liveLoading)} error={matchesError || liveState.error} />
       <div className={`${frame} grid gap-7 py-7 sm:py-10 lg:grid-cols-[minmax(0,1.88fr)_minmax(288px,1fr)] lg:gap-0`}>
-        <div className="min-w-0 lg:pr-8 xl:pr-12"><Commentary empty={feed === "Empty commentary"} /></div>
-        <aside className="min-w-0 border-t border-line pt-6 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-8 xl:pl-12"><MatchPulse open={() => open("stats")} /></aside>
+        <div className="min-w-0 lg:pr-8 xl:pr-12"><Commentary key={selectedMatchId} matchId={selectedMatchId} /></div>
+        <aside className="min-w-0 border-t border-line pt-6 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-8 xl:pl-12"><MatchPulse open={() => open("stats")} matchView={matchView} /></aside>
       </div>
-      <Insight />
+      <Insight matchId={selectedMatchId} />
       <Prediction pick={pick} setPick={setPick} submitted={submitted} submit={() => {
     if (pick && !locked) setSubmitted(pick);
   }} locked={locked} />
@@ -525,23 +768,25 @@ function App() {
           <a href="#intelligence" className="flex min-h-11 items-center font-semibold text-muted hover:text-lime">Ask the Match</a>
         </div>
       </div>
-      <div className={`${frame} border-t border-line py-3 text-sm text-muted`}>Demo match · simulated data and match analysis</div>
+      <div className={`${frame} border-t border-line py-3 text-sm text-muted`}>Scores and delivery records are loaded from the match service.</div>
     </footer>
     <dialog ref={dialog} aria-labelledby="dialog-title" onClose={() => openingButton.current?.focus()} className={`${card} fixed inset-0 m-auto max-h-[85dvh] w-[min(94vw,610px)] overflow-y-auto overscroll-contain p-3 text-ink backdrop:bg-night/80 sm:p-6`}>
       <div className="mb-4 flex items-center justify-between gap-3 border-b border-line pb-3"><h2 id="dialog-title" className="min-w-0 break-words font-display text-3xl leading-none font-bold uppercase sm:text-4xl">{modalTitles[modal]}</h2><button ref={closeButton} aria-label="Close dialog" autoFocus onClick={() => dialog.current?.close()} className="grid size-11 shrink-0 place-items-center border border-line text-muted hover:text-lime"><Icon name="close" /></button></div>
-      {modal === "matches" && <section aria-label="Featured match">
-        <p className={`${caps} text-lime`}>Featured match / T20 World Cup</p>
-        <h3 className="mt-2 font-display text-3xl font-bold uppercase">India vs Australia</h3>
-        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2.5 border-y border-line py-3 text-muted"><span className="flex items-center gap-2"><Flag country="IND" size="small" /> IND {match.india}/{match.wickets} · {overs} ov</span><span className="flex items-center gap-2"><Flag country="AUS" size="small" /> AUS {match.australia}/7 · 20 ov</span></div>
-        <div className="mt-2 flex flex-wrap gap-x-5">
-          <button onClick={() => open("scorecard")} className="min-h-11 font-semibold text-lime">View full scorecard</button>
-          <button onClick={() => open("stats")} className="min-h-11 font-semibold text-muted hover:text-lime">Match statistics</button>
-        </div>
+      {modal === "matches" && <section aria-label="Available matches">
+        {matchesLoading ? <p role="status" className="py-6 text-muted">Loading matches…</p> : matchesError ? <div className="py-4"><p role="alert" className="text-live">{matchesError}</p><button className="mt-3 min-h-11 font-semibold text-lime" onClick={() => { setMatchesState({ loading: true, error: "" }); setRetryMatches((value) => value + 1); }}>Retry</button></div> : matches.length === 0 ? <p role="status" className="py-6 text-muted">No matches are available.</p> : <ul className="divide-y divide-line">{matches.map((match) => {
+          const view = buildMatchView(match, liveState.balls);
+          const first = view?.teamScores[0];
+          const second = view?.teamScores[1];
+          return <li key={match.matchId}><button type="button" aria-current={match.matchId === selectedMatchId ? "true" : undefined} onClick={() => { setSelectedMatchId(match.matchId); dialog.current?.close(); }} className="flex min-h-16 w-full flex-wrap items-center justify-between gap-2 py-3 text-left hover:text-lime">
+            <span className="min-w-0"><strong className="block break-words">{match.teamA?.name ?? "Team A"} vs {match.teamB?.name ?? "Team B"}</strong><span className="text-sm text-muted">{match.format ?? "Match"} · {match.status}</span></span>
+            <span className="shrink-0 text-right text-sm tabular-nums">{first?.score.runs ?? 0}/{first?.score.wickets ?? 0} · {second?.score.runs ?? 0}/{second?.score.wickets ?? 0}</span>
+          </button></li>;
+        })}</ul>}
       </section>}
-      {modal === "scorecard" && <Scorecard />}
-      {modal === "stats" && <Stats />}
+      {modal === "scorecard" && <Scorecard matchView={matchView} loading={matchesLoading || (!matchesError && liveLoading)} error={matchesError || liveState.error} />}
+      {modal === "stats" && <Stats matchView={matchView} />}
       {modal === "leaderboard" && <Leaderboard full />}
-      {modal === "chat" && <FanChat matchId="demo" session={chatSession} onSessionChange={setChatSession} />}
+      {modal === "chat" && <FanChat matchId={selectedMatchId} session={chatSession} onSessionChange={setChatSession} />}
     </dialog>
   </>;
 }

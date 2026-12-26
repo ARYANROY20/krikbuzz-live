@@ -9,6 +9,9 @@
     "dev": "node --watch server.js",
     "test:integration": "node seed/testMongoIntegration.js",
     "test:chat": "node --test seed/testChatHistory.js seed/testChatSubmission.js seed/testChatWebSocket.js seed/testModerationService.js",
+    "test:commentary": "node --test seed/testCommentaryService.js seed/testCommentaryHistory.js seed/testCommentarySimulator.js",
+    "test:ask": "node --test seed/testAskMatch.js",
+    "test:admin-simulator": "node --test seed/testSimulatorAdmin.js",
     "test:simulator": "node seed/testSimulatorIntegration.js",
     "migrate:prediction-cycle-index": "node seed/migratePredictionCycleIndex.js"
   },

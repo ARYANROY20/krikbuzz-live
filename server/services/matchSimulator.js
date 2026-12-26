@@ -5,10 +5,12 @@ import { buildInitialInnings, getCurrentInningsDoc } from "./matchHelpers.js";
 import { startNextMatchCycle } from "./matchCycles.js";
 import {
   broadcastBall,
+  broadcastCommentary,
   broadcastInningsTransition,
   broadcastMatchComplete,
 } from "./websocket.js";
 import { evaluateCompletedOver } from "./predictionService.js";
+import { generateAndPersistCommentary } from "./commentaryService.js";
 
 const simulatorHandles = new Map();
 
@@ -44,6 +46,41 @@ const generateDelivery = (battingTeam, bowlingTeam) => {
 const safeErrorMessage = (error) => String(error?.message ?? "unknown error")
   .replace(/mongodb(?:\+srv)?:\/\/[^\s]+/gi, "[redacted]")
   .replace(/(password|passwd|pwd|token|secret)=([^&\s]+)/gi, "$1=[redacted]");
+
+// Called only by the production simulator after processBall has committed.
+// The generation and persistence work is deliberately detached from the tick.
+export const broadcastBallAndQueueCommentary = (
+  ball,
+  {
+    broadcast = broadcastBall,
+    generate = generateAndPersistCommentary,
+    broadcastGenerated = broadcastCommentary,
+    logger = console,
+  } = {},
+) => {
+  broadcast(ball.matchId, ball);
+  Promise.resolve()
+    .then(() => generate(ball))
+    .then((saved) => {
+      if (!saved) return;
+      broadcastGenerated(ball.matchId, {
+        cycleId: ball.cycleId,
+        seq: ball.seq,
+        commentary: {
+          text: saved.text,
+          createdAt: new Date(saved.createdAt).toISOString(),
+        },
+      });
+    })
+    .catch((error) => {
+      // Provider and persistence details are intentionally excluded from logs.
+      try {
+        logger.error?.("Commentary background job failed:", error?.name ?? "Error");
+      } catch {
+        // A logging failure must not create another rejected background promise.
+      }
+    });
+};
 
 export const claimSimulatorLease = async (matchId, token) => {
   const now = new Date();
@@ -153,7 +190,9 @@ export const startMatchSimulator = (matchId = "demo", intervalMs = 2500, options
       const result = await processBall(matchId, { ...delivery, innings: match.currentInnings });
 
       // The committed ball is broadcast with persisted seq, cycle, and innings.
-      broadcastBall(matchId, result.ball);
+      broadcastBallAndQueueCommentary(result.ball, {
+        broadcast: (ballMatchId, ball) => broadcastBall(ballMatchId, ball),
+      });
       if (result.ball.ball === 6 && result.scoreboard.legalBalls % 6 === 0) {
         evaluateCompletedOver({
           matchId,
