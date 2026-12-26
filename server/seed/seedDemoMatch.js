@@ -4,9 +4,10 @@ import mongoose from "mongoose";
 import connectDB from "../config/db.js";
 import Match from "../models/Match.js";
 import {
-  buildInitialInnings,
-  getFormatConfig,
-} from "../services/matchHelpers.js";
+  buildDemoMatchDocument,
+  createMatchIfNotExists,
+  parseDemoMatchArgs,
+} from "./demoMatchConfig.js";
 
 dotenv.config();
 
@@ -15,73 +16,32 @@ dotenv.config();
 //   node seed/seedDemoMatch.js demo-t20 T20 20
 //   node seed/seedDemoMatch.js demo-odi ODI 50
 //   node seed/seedDemoMatch.js demo-test TEST
-const [, , matchIdArg, formatArg, maxOversArg] = process.argv;
-const matchId = matchIdArg || "demo";
-const format = (formatArg || "T20").toUpperCase();
+//   node seed/seedDemoMatch.js ca-vs-cb-t20-2026-12-27 T20 20 CA CA CB CB
 
-const seedDemoMatch = async () => {
+const seedDemoMatch = async (args) => {
+  let config;
   try {
-    if (!["T20", "ODI", "TEST"].includes(format)) {
-      throw new Error("Invalid format. Use T20, ODI, or TEST.");
-    }
+    config = parseDemoMatchArgs(args);
+  } catch (error) {
+    console.error("Demo match seeding failed:", error.message);
+    process.exitCode = 1;
+    return;
+  }
 
-    const formatConfig = getFormatConfig(format);
-    let maxOvers = formatConfig.maxOvers;
-
-    if (maxOversArg !== undefined) {
-      if (maxOversArg === "null" && format === "TEST") {
-        maxOvers = null;
-      } else {
-        const parsed = Number(maxOversArg);
-
-        if (!Number.isInteger(parsed) || parsed < 1) {
-          throw new Error("maxOvers must be a positive integer.");
-        }
-
-        maxOvers = parsed;
-      }
-    }
-
+  try {
     await connectDB();
-
-    const existingMatch = await Match.findOne({ matchId });
-
-    if (existingMatch) {
+    const result = await createMatchIfNotExists(Match, buildDemoMatchDocument(config));
+    if (!result.created) {
       console.log(
-        `Match "${matchId}" already exists (status: ${existingMatch.status}). Skipping without modifying existing data.`,
+        `Match "${config.matchId}" already exists (status: ${result.match.status}). Skipping without modifying existing data.`,
       );
       console.log(
-        "To create a separate clean match, run: node seed/seedDemoMatch.js demo-t20 T20 20",
+        "Choose a different matchId to create a separate clean match.",
       );
       return;
     }
 
-    const teamA = { name: "India", shortName: "IND" };
-    const teamB = { name: "Australia", shortName: "AUS" };
-
-    const created = await Match.create({
-      matchId,
-      format,
-      maxOvers,
-      teamA,
-      teamB,
-      status: "live",
-      currentInnings: 1,
-      innings: buildInitialInnings({
-        format,
-        teamAName: teamA.name,
-        teamBName: teamB.name,
-      }),
-      target: null,
-      winner: null,
-      result: null,
-      runs: 0,
-      wickets: 0,
-      legalBalls: 0,
-      lastSeq: 0,
-      predictionVersion: 0,
-    });
-
+    const { match: created } = result;
     console.log(
       `Created clean match "${created.matchId}" (${created.format}, maxOvers: ${created.maxOvers}, innings: ${created.innings.length}).`,
     );
@@ -93,4 +53,4 @@ const seedDemoMatch = async () => {
   }
 };
 
-seedDemoMatch();
+seedDemoMatch(process.argv.slice(2));
