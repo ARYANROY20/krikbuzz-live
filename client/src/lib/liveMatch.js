@@ -2,6 +2,41 @@ import { fetchBallHistory, fetchMatches } from "./chatApi.js";
 
 export const emptyBallState = (matchId) => ({ matchId, balls: [], lastSeq: 0 });
 
+const createdAtTimestamp = (match) => {
+  const timestamp = Date.parse(match?.createdAt ?? "");
+  return Number.isNaN(timestamp) ? Number.NEGATIVE_INFINITY : timestamp;
+};
+
+export const selectMatchId = (matches, currentMatchId = null) => {
+  const available = Array.isArray(matches) ? matches : [];
+  const liveMatches = available.filter((match) => match.status === "live");
+  const candidates = liveMatches.length > 0 ? liveMatches : available;
+
+  if (liveMatches.length > 0 && liveMatches.some((match) => match.matchId === currentMatchId)) {
+    return currentMatchId;
+  }
+  if (liveMatches.length === 0 && available.some((match) => match.matchId === currentMatchId)) {
+    return currentMatchId;
+  }
+
+  return candidates.reduce((latest, match) => (
+    !latest || createdAtTimestamp(match) > createdAtTimestamp(latest) ? match : latest
+  ), null)?.matchId ?? null;
+};
+
+export const getMatchStatusLabel = (status) => {
+  if (status === "live") return "Live";
+  if (status === "completed") return "Completed";
+  if (status === "upcoming") return "Upcoming";
+  return "Status unavailable";
+};
+
+export const getFeedConnectionLabel = (connection) => {
+  if (connection === "connected") return "Connected";
+  if (connection === "connecting" || connection === "reconnecting") return "Connecting";
+  return "Disconnected";
+};
+
 export const appendBallEvents = (state, incoming) => {
   const bySeq = new Map(state.balls.map((ball) => [ball.seq, ball]));
   for (const ball of incoming) {

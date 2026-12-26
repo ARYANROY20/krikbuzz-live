@@ -4,8 +4,11 @@ import {
   appendBallEvents,
   buildMatchView,
   emptyBallState,
+  getFeedConnectionLabel,
+  getMatchStatusLabel,
   loadLiveMatch,
   replayMissedBalls,
+  selectMatchId,
 } from "./liveMatch.js";
 import { fetchBallHistory, fetchMatches } from "./chatApi.js";
 
@@ -31,6 +34,37 @@ const deliveries = [
   { matchId: "demo", cycleId: 2, innings: 2, seq: 122, over: 0, ball: 1, batter: "A Batter", bowler: "A Bowler", runs: 4, extras: 0, extraType: null, totalRuns: 4, isWicket: false },
   { matchId: "demo", cycleId: 2, innings: 2, seq: 123, over: 0, ball: 2, batter: "B Batter", bowler: "A Bowler", runs: 1, extras: 1, extraType: "no-ball", totalRuns: 2, isWicket: true, wicketType: "bowled" },
 ];
+
+test("match selection prefers the newest live match and retains a live selection", () => {
+  const matches = [
+    { matchId: "old-live", status: "live", createdAt: "2026-12-01T00:00:00Z" },
+    { matchId: "completed", status: "completed", createdAt: "2026-12-20T00:00:00Z" },
+    { matchId: "new-live", status: "live", createdAt: "2026-12-25T00:00:00Z" },
+  ];
+  assert.equal(selectMatchId(matches), "new-live");
+  assert.equal(selectMatchId(matches, "old-live"), "old-live");
+  assert.equal(selectMatchId(matches, "completed"), "new-live");
+});
+
+test("match selection retains a valid choice when no live match exists", () => {
+  const matches = [
+    { matchId: "older", status: "completed", createdAt: "2026-12-01T00:00:00Z" },
+    { matchId: "newer", status: "upcoming", createdAt: "2026-12-25T00:00:00Z" },
+  ];
+  assert.equal(selectMatchId(matches, "older"), "older");
+  assert.equal(selectMatchId(matches), "newer");
+  assert.equal(selectMatchId([], "missing"), null);
+});
+
+test("match status and WebSocket connection labels are displayed independently", () => {
+  assert.equal(getMatchStatusLabel("completed"), "Completed");
+  assert.equal(getMatchStatusLabel("live"), "Live");
+  assert.equal(getFeedConnectionLabel("connected"), "Connected");
+  assert.equal(getFeedConnectionLabel("connecting"), "Connecting");
+  assert.equal(getFeedConnectionLabel("reconnecting"), "Connecting");
+  assert.equal(getFeedConnectionLabel("disconnected"), "Disconnected");
+  assert.notEqual(getMatchStatusLabel("completed"), "Live");
+});
 
 test("initial loading uses match listing and ball history and builds persisted scoreboard", async () => {
   const calls = [];

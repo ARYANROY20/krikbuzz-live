@@ -15,9 +15,8 @@ import {
   submitPrediction,
 } from "./lib/chatApi.js";
 import { mergeCommentaryEntries } from "./lib/commentary.js";
-import { appendBallEvents, buildMatchView, emptyBallState, loadLiveMatch, replayMissedBalls } from "./lib/liveMatch.js";
+import { appendBallEvents, buildMatchView, emptyBallState, getFeedConnectionLabel, getMatchStatusLabel, loadLiveMatch, replayMissedBalls, selectMatchId } from "./lib/liveMatch.js";
 import { createPredictionSubmitter, getLeaderboardState, getPredictionAccess, getPredictionContext, readLeaderboard } from "./lib/predictions.js";
-const DEMO_MATCH_ID = "demo";
 const icons = {
   pitch: "M8 3h8v18H8zM6 7h12M6 17h12",
   arrow: "M4 12h15m-6-6 6 6-6 6",
@@ -59,8 +58,9 @@ const suggestedQuestion = "Who scored the most runs in this innings?";
 const postPredictionOnce = createPredictionSubmitter(submitPrediction);
 function Hero({ feed, matchView, loading, error }) {
   const [photo, setPhoto] = useState("/krikbuzz-night-broadcast.png");
-  const live = feed === "connected";
-  const connectionLabel = feed === "connected" ? "Live" : feed === "connecting" ? "Connecting" : feed === "reconnecting" ? "Reconnecting" : "Feed disconnected";
+  const connected = feed === "connected";
+  const connectionLabel = getFeedConnectionLabel(feed);
+  const matchStatusLabel = getMatchStatusLabel(matchView?.status);
   const current = matchView?.currentInnings;
   const primaryTeam = matchView?.teamScores.find((team) => team.name === current?.battingTeam) ?? matchView?.teamScores[0];
   const opposingTeam = matchView?.teamScores.find((team) => team.name !== primaryTeam?.name);
@@ -72,12 +72,12 @@ function Hero({ feed, matchView, loading, error }) {
     <div className="absolute inset-0 -z-10 bg-[linear-gradient(90deg,#090b0af0_0%,#090b0ac0_65%,#090b0a80_100%),linear-gradient(0deg,#090b0ae6_0%,transparent_70%)] md:bg-[linear-gradient(90deg,#090b0ae8_0%,#090b0a8c_45%,#090b0a12_80%),linear-gradient(0deg,#090b0ad9_0%,transparent_65%)]" />
     <div className={`${frame} flex min-h-[403px] flex-col justify-between pb-5 pt-7 sm:min-h-[466px] sm:pb-7 sm:pt-9`}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <span className={`${caps} flex items-center gap-2 border ${live ? "border-lime/55 text-lime" : "border-gold/55 text-gold"} bg-night/70 px-2.5 py-1.5`} role="status">{live && <LiveDot />}{connectionLabel}</span>
-        {matchView && <span className={`${caps} text-ink`}>{matchView.format ?? "Match"} <span className="mx-1 text-muted">/</span> {matchView.status}</span>}
+        {matchView && <span className={`${caps} flex items-center gap-2 border ${matchView.status === "live" ? "border-lime/55 text-lime" : "border-gold/55 text-gold"} bg-night/70 px-2.5 py-1.5`} role="status" aria-label={`Match status: ${matchStatusLabel}`}>{matchView.status === "live" && <LiveDot />}{matchStatusLabel}</span>}
+        <span className={`${caps} border ${connected ? "border-lime/55 text-lime" : "border-gold/55 text-gold"} bg-night/70 px-2.5 py-1.5`} role="status" aria-label={`WebSocket: ${connectionLabel}`}>Feed {connectionLabel}</span>
       </div>
       {loading ? <p className="mt-8 text-ink" role="status">Loading match scoreboard…</p> : error ? <p className="mt-8 text-live" role="alert">{error}</p> : !matchView ? <p className="mt-8 text-muted" role="status">No match data is available.</p> : <div className="mt-6 flex flex-col justify-between gap-5 lg:flex-row lg:items-end">
           <div className="min-w-0">
-            {!live && <p role="status" className="mb-2 text-gold">{feed === "connecting" ? "Connecting to the live feed\u2026" : feed === "reconnecting" ? "Reconnecting to the live feed\u2026" : "Feed disconnected. Showing the last score."}</p>}
+            {!connected && <p role="status" className="mb-2 text-gold">{connectionLabel === "Connecting" ? "Connecting to the live feed\u2026" : "Feed disconnected. Showing the last score."}</p>}
             <h1 className="flex flex-wrap items-center gap-x-3 gap-y-1 font-display text-[clamp(2rem,4.4vw,4.35rem)] leading-[.94] font-bold uppercase"><span>{primaryTeam?.name}</span><span className="font-editorial text-[.48em] font-medium lowercase italic text-lime">vs</span><span>{opposingTeam?.name}</span></h1>
             <div className="mt-3 flex flex-wrap items-end gap-x-4 gap-y-2 sm:gap-x-7">
               <div className="flex items-center gap-2 self-start pt-2 sm:pt-5"><span className={`${caps} text-ink`}>{primaryTeam?.shortName}</span></div>
@@ -122,6 +122,7 @@ function Commentary({ matchId, onConnectionChange }) {
   const lastSeqRef = useRef(Number.MAX_SAFE_INTEGER);
 
   useEffect(() => {
+    if (!matchId) return undefined;
     let disposed = false;
     let socket;
     let reconnectTimer;
@@ -223,6 +224,7 @@ function Commentary({ matchId, onConnectionChange }) {
   }, [matchId, onConnectionChange]);
 
   const visibleEntries = expanded ? entries : entries.slice(-3);
+  if (!matchId) return <section aria-labelledby="commentary-heading"><h2 id="commentary-heading" className="font-display text-[clamp(2.25rem,4vw,3.5rem)] leading-none font-extrabold uppercase">Live ball-by-ball</h2><p className="border-t border-line py-5 text-muted" role="status">Select a match to view commentary.</p></section>;
   return <section aria-labelledby="commentary-heading">
     <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2"><h2 id="commentary-heading" className="font-display text-[clamp(2.25rem,4vw,3.5rem)] leading-none font-extrabold uppercase">Live ball-by-ball</h2><span className={`${caps} flex items-center gap-2 text-muted`}><span aria-hidden="true" className={`size-1.5 ${connection === "connected" ? "bg-lime" : "bg-gold"}`} /> AI commentary: {connection === "connected" ? "connected" : connection === "connecting" ? "connecting" : "reconnecting"}{cycleId ? ` / Cycle ${cycleId}` : ""}</span></div>
     {loading && entries.length === 0 && <p className="border-t border-line py-5 text-muted" role="status">Loading commentary history…</p>}
@@ -417,6 +419,7 @@ function Leaderboard({ matchId, refreshKey = 0, open, full = false }) {
   const [retry, setRetry] = useState(0);
   const requestKey = `${matchId}:${refreshKey}:${retry}`;
   useEffect(() => {
+    if (!matchId) return undefined;
     let active = true;
     let timer;
     const load = async () => {
@@ -432,6 +435,7 @@ function Leaderboard({ matchId, refreshKey = 0, open, full = false }) {
   }, [matchId, refreshKey, retry, requestKey]);
   const loading = state.key !== requestKey || state.loading;
   const viewState = getLeaderboardState({ loading, error: state.error, rows: state.rows });
+  if (!matchId) return <section className={full ? "" : `${card} p-4 sm:px-5`}><CardTitle icon="ranks" aside={<span className={`${caps} shrink-0 whitespace-nowrap text-muted`}>Match ranks</span>}>Fan Leaderboard</CardTitle><p role="status" className="py-4 text-muted">Select a match to view the leaderboard.</p></section>;
   return <section className={full ? "" : `${card} p-4 sm:px-5`}>
     <CardTitle icon="ranks" aside={<span className={`${caps} shrink-0 whitespace-nowrap text-muted`}>Match ranks</span>}>Fan Leaderboard</CardTitle>
     {viewState === "loading" ? <p role="status" className="py-4 text-muted">Loading leaderboard…</p> : viewState === "error" ? <div className="py-3"><p role="alert" className="text-live">{state.error}</p><button type="button" className="mt-2 min-h-11 font-semibold text-lime" onClick={() => setRetry((value) => value + 1)}>Retry</button></div> : viewState === "empty" ? <p role="status" className="py-4 text-muted">No evaluated predictions yet.</p> : <ol className="mt-2 divide-y divide-line">{state.rows.map((fan) => <li key={fan.userId ?? fan.name} className="flex flex-wrap min-h-11 items-center gap-x-2.5 gap-y-1 py-2"><span className="w-7 shrink-0 font-display text-xl font-bold text-muted">#{fan.rank}</span><strong className="min-w-0 flex-1 break-words text-sm">{fan.name}</strong><span className="shrink-0 whitespace-nowrap text-sm font-semibold text-lime">{fan.totalPoints} pts</span><span className="basis-full pl-9 text-xs text-muted">Exact {fan.exactPredictions ?? 0} · Adjacent {fan.adjacentPredictions ?? 0} · Predictions {fan.predictionsCount ?? 0}</span></li>)}</ol>}
@@ -501,6 +505,7 @@ function FanChat({ matchId, session, onSessionChange }) {
   const [authError, setAuthError] = useState("");
 
   useEffect(() => {
+    if (!matchId) return undefined;
     let disposed = false;
     let socket;
     let reconnectTimer;
@@ -625,6 +630,7 @@ function FanChat({ matchId, session, onSessionChange }) {
   }
 
   const connectionLabel = connection === "connected" ? "Live" : connection === "connecting" ? "Connecting" : "Reconnecting";
+  if (!matchId) return <section className={`${card} p-4 sm:p-5`}><CardTitle icon="stands">Fan Chat</CardTitle><p className="mt-3 text-muted" role="status">Select a match to join chat.</p></section>;
   return <section className={`${card} p-4 sm:p-5`}>
     <CardTitle icon="stands" aside={<span className={`text-sm font-semibold ${connection === "connected" ? "text-lime" : "text-muted"}`} aria-live="polite">{connectionLabel}{cycleId ? ` · Cycle ${cycleId}` : ""}</span>}>Fan Chat</CardTitle>
     <p className="mt-2 text-muted">Messages are shared with fans watching this match cycle.</p>
@@ -650,15 +656,15 @@ function FanChat({ matchId, session, onSessionChange }) {
 }
 function App() {
   const [matches, setMatches] = useState([]);
-  const [selectedMatchId, setSelectedMatchId] = useState(DEMO_MATCH_ID);
+  const [selectedMatchId, setSelectedMatchId] = useState(null);
   const [matchesState, setMatchesState] = useState({ loading: true, error: "" });
   const { loading: matchesLoading, error: matchesError } = matchesState;
   const [retryMatches, setRetryMatches] = useState(0);
-  const [liveState, setLiveState] = useState({ ...emptyBallState(DEMO_MATCH_ID), loading: true, connection: "connecting", error: "" });
+  const [liveState, setLiveState] = useState({ ...emptyBallState(null), loading: true, connection: "connecting", error: "" });
   const selectedMatch = matches.find((item) => item.matchId === selectedMatchId) ?? null;
   const matchView = useMemo(() => buildMatchView(selectedMatch, liveState.balls), [selectedMatch, liveState.balls]);
-  const liveLoading = liveState.matchId !== selectedMatchId || liveState.loading;
-  const liveConnection = liveState.matchId === selectedMatchId ? liveState.connection : "connecting";
+  const liveLoading = Boolean(selectedMatchId) && (liveState.matchId !== selectedMatchId || liveState.loading);
+  const liveConnection = matchesLoading ? "connecting" : !selectedMatchId ? "disconnected" : liveState.matchId === selectedMatchId ? liveState.connection : "connecting";
   const [chatSession, setChatSession] = useState(null);
   const [leaderboardRefreshVersion, setLeaderboardRefreshVersion] = useState(0);
   const [modal, setModal] = useState("matches");
@@ -673,9 +679,7 @@ function App() {
       if (disposed) return;
       const available = Array.isArray(result.matches) ? result.matches : [];
       setMatches(available);
-      setSelectedMatchId((current) => available.some((item) => item.matchId === current)
-        ? current
-        : available.find((item) => item.matchId === DEMO_MATCH_ID)?.matchId ?? available[0]?.matchId ?? DEMO_MATCH_ID);
+      setSelectedMatchId((current) => selectMatchId(available, current));
       if (!disposed) setMatchesState({ loading: false, error: "" });
     }).catch((error) => {
       if (!disposed) setMatchesState({ loading: false, error: error.message || "Unable to load matches." });
@@ -685,6 +689,7 @@ function App() {
 
   useEffect(() => {
     if (matchesLoading || matchesError) return undefined;
+    if (!selectedMatchId) return undefined;
     let disposed = false;
     let socket;
     let reconnectTimer;
@@ -752,13 +757,19 @@ function App() {
           if (Number.isSafeInteger(payload.ball.cycleId) && payload.ball.cycleId !== knownCycleId) {
             knownCycleId = payload.ball.cycleId;
             void fetchMatches().then((result) => {
-              if (!disposed && Array.isArray(result.matches)) setMatches(result.matches);
+              if (!disposed && Array.isArray(result.matches)) {
+                setMatches(result.matches);
+                setSelectedMatchId((current) => selectMatchId(result.matches, current));
+              }
             }).catch(() => {});
           }
         }
         if (payload.type === "innings_transition" || payload.type === "match_completed") {
           void fetchMatches().then((result) => {
-            if (!disposed && Array.isArray(result.matches)) setMatches(result.matches);
+            if (!disposed && Array.isArray(result.matches)) {
+              setMatches(result.matches);
+              setSelectedMatchId((current) => selectMatchId(result.matches, current));
+            }
           }).catch(() => {});
         }
         if (payload.type === "connected" && payload.matchId === selectedMatchId) {
@@ -768,7 +779,10 @@ function App() {
           if (Number.isSafeInteger(payload.cycleId)) knownCycleId = payload.cycleId;
           publish();
           void fetchMatches().then((result) => {
-            if (!disposed && Array.isArray(result.matches)) setMatches(result.matches);
+            if (!disposed && Array.isArray(result.matches)) {
+              setMatches(result.matches);
+              setSelectedMatchId((current) => selectMatchId(result.matches, current));
+            }
           }).catch(() => {});
           if (Number.isSafeInteger(payload.lastSeq) && payload.lastSeq > currentState.lastSeq) void recoverMissedBalls();
         }
@@ -790,7 +804,10 @@ function App() {
 
     loadLiveMatch(selectedMatchId).then((loaded) => {
       if (disposed) return;
-      if (Array.isArray(loaded.matches)) setMatches(loaded.matches);
+      if (Array.isArray(loaded.matches)) {
+        setMatches(loaded.matches);
+        setSelectedMatchId((current) => selectMatchId(loaded.matches, current));
+      }
       if (!loaded.match) {
         feedError = "Match not found.";
         setLiveState({ ...currentState, loading: false, connection: "disconnected", error: "Match not found." });
