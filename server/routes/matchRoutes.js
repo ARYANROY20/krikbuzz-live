@@ -7,6 +7,7 @@ import { getCommentaryHistory } from '../controllers/commentaryController.js';
 import { askMatch } from '../controllers/askMatchController.js';
 import { getChatHistory, postChatMessage } from '../controllers/chatController.js';
 import { startSimulator } from '../controllers/simulatorController.js';
+import { askRateLimiter } from '../services/askRateLimiter.js';
 
 import {
   createPrediction,
@@ -23,7 +24,7 @@ router.get('/', getMatches);
 router.get('/:id/balls', getBalls);
 router.post('/:id/simulate', protect, adminOnly, startSimulator);
 router.get('/:id/commentary', getCommentaryHistory);
-router.post('/:id/ask', askMatch);
+router.post('/:id/ask', askRateLimiter, askMatch);
 router.get('/:id/chat', getChatHistory);
 router.post('/:id/chat', protect, postChatMessage);
 

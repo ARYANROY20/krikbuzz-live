@@ -1,4 +1,16 @@
-const API_BASE_URL = import.meta.env?.VITE_API_BASE_URL || "http://localhost:5000";
+export const getApiConfigurationError = (env = import.meta.env ?? {}) =>
+  env.PROD === true && !env.VITE_API_BASE_URL?.trim()
+    ? "The live API is not configured. Set VITE_API_BASE_URL in the Vercel project and redeploy."
+    : "";
+
+export const getApiBaseUrl = (env = import.meta.env ?? {}) => {
+  const configured = env.VITE_API_BASE_URL?.trim();
+  if (configured) return configured.replace(/\/+$/, "");
+  if (env.PROD === true) throw new Error(getApiConfigurationError(env));
+  return "http://localhost:5000";
+};
+
+export const buildApiUrl = (path, env = import.meta.env ?? {}) => `${getApiBaseUrl(env)}${path}`;
 
 export const requestJson = async (path, {
   method = "GET",
@@ -11,7 +23,7 @@ export const requestJson = async (path, {
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (token) headers.Authorization = `Bearer ${token}`;
 
-  const response = await fetchImpl(`${API_BASE_URL}${path}`, {
+  const response = await fetchImpl(buildApiUrl(path), {
     method,
     headers,
     ...(signal ? { signal } : {}),
@@ -85,8 +97,8 @@ export const createChatWebSocketUrl = (matchId, cycleId) => {
   return createMatchWebSocketUrl(matchId, cycleId);
 };
 
-export const createMatchWebSocketUrl = (matchId, cycleId, since) => {
-  const url = new URL("/ws", API_BASE_URL);
+export const createMatchWebSocketUrl = (matchId, cycleId, since, baseUrl = getApiBaseUrl()) => {
+  const url = new URL("/ws", baseUrl);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   url.searchParams.set("matchId", matchId);
   if (cycleId !== undefined && cycleId !== null) url.searchParams.set("cycleId", String(cycleId));

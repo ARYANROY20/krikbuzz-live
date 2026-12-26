@@ -1,10 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildApiUrl,
   askMatchQuestion,
   authenticateChatUser,
   createChatWebSocketUrl,
   createMatchWebSocketUrl,
+  getApiBaseUrl,
+  getApiConfigurationError,
   fetchCommentaryHistory,
   fetchChatHistory,
   postChatMessage,
@@ -73,4 +76,17 @@ test("rejected API response preserves the safe status and message", async () => 
     }),
     (error) => error.status === 422 && /moderation/.test(error.message),
   );
+});
+
+test("production API configuration rejects missing URLs while development keeps localhost", () => {
+  assert.throws(() => getApiBaseUrl({ PROD: true }), /VITE_API_BASE_URL/);
+  assert.match(getApiConfigurationError({ PROD: true }), /Vercel project and redeploy/);
+  assert.equal(getApiBaseUrl({ PROD: false }), "http://localhost:5000");
+  assert.equal(getApiBaseUrl({ PROD: true, VITE_API_BASE_URL: "https://api.example/" }), "https://api.example");
+  assert.equal(buildApiUrl("/api/matches", { PROD: true, VITE_API_BASE_URL: "https://api.example/" }), "https://api.example/api/matches");
+});
+
+test("configured HTTPS and HTTP API base URLs produce secure matching WebSocket schemes", () => {
+  assert.equal(new URL(createMatchWebSocketUrl("demo", undefined, undefined, "https://api.example")).protocol, "wss:");
+  assert.equal(new URL(createMatchWebSocketUrl("demo", undefined, undefined, "http://localhost:5000")).protocol, "ws:");
 });

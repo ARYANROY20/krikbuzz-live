@@ -7,21 +7,63 @@ import Ball from "../models/Ball.js";
 
 const subscribers = new Map();
 
+export const isAllowedWebSocketOrigin = (origin, { production, allowedOrigin } = {}) =>
+  !production || origin === undefined || origin === "" || origin === allowedOrigin;
+
+export const createWebSocketVerifier = ({
+  production = process.env.NODE_ENV === "production",
+  allowedOrigin = process.env.CLIENT_URL,
+} = {}) => (info, callback) => {
+  const allowed = isAllowedWebSocketOrigin(info.origin, { production, allowedOrigin });
+  callback(allowed, allowed ? undefined : 403, allowed ? undefined : "Origin not allowed");
+};
+
+export const startWebSocketHeartbeat = (wss, intervalMs = 30_000) => {
+  const interval = setInterval(() => {
+    for (const socket of wss.clients) {
+      if (socket.isAlive === false) {
+        socket.terminate();
+        continue;
+      }
+      socket.isAlive = false;
+      if (socket.readyState === WebSocket.OPEN) socket.ping();
+    }
+  }, intervalMs);
+  interval.unref?.();
+  wss.once("close", () => clearInterval(interval));
+  return () => clearInterval(interval);
+};
+
+const removeSubscriber = (matchId, subscriber) => {
+  if (!subscriber || !matchId) return;
+  const matchSubscribers = subscribers.get(matchId);
+  matchSubscribers?.delete(subscriber);
+  if (matchSubscribers?.size === 0) subscribers.delete(matchId);
+};
+
 const sendMessage = (socket, message) => {
   if (socket.readyState === WebSocket.OPEN) {
     socket.send(JSON.stringify(message));
   }
 };
 
-export const initializeWebSocket = (server) => {
+export const initializeWebSocket = (server, options = {}) => {
   const wss = new WebSocketServer({
     server,
     path: "/ws",
+    verifyClient: createWebSocketVerifier(options),
   });
+
+  startWebSocketHeartbeat(wss, options.heartbeatIntervalMs ?? 30_000);
 
   wss.on("connection", async (socket, request) => {
     let matchId;
     let subscriber;
+
+    socket.isAlive = true;
+    socket.on("pong", () => { socket.isAlive = true; });
+    socket.on("close", () => removeSubscriber(matchId, subscriber));
+    socket.on("error", () => socket.terminate());
 
     try {
       const url = new URL(request.url, "http://localhost");
@@ -53,6 +95,8 @@ export const initializeWebSocket = (server) => {
       // Verify that the requested match exists.
       const match = await Match.findOne({ matchId }).lean();
 
+      if (socket.readyState !== WebSocket.OPEN) return;
+
       if (!match) {
         sendMessage(socket, {
           type: "error",
@@ -79,6 +123,8 @@ export const initializeWebSocket = (server) => {
           }
         }
       }
+
+      if (socket.readyState !== WebSocket.OPEN) return;
 
       // Register the subscriber before replay begins.
       // This prevents new deliveries from being missed.
@@ -110,6 +156,8 @@ export const initializeWebSocket = (server) => {
       })
         .sort({ seq: 1 })
         .lean();
+
+      if (socket.readyState !== WebSocket.OPEN) return;
 
       // Send missed deliveries first.
       for (const ball of missedBalls) {
@@ -171,17 +219,6 @@ export const initializeWebSocket = (server) => {
       socket.close(1011, "Server error");
     }
 
-    socket.on("close", () => {
-      if (subscriber && matchId) {
-        const matchSubscribers = subscribers.get(matchId);
-
-        matchSubscribers?.delete(subscriber);
-
-        if (matchSubscribers?.size === 0) {
-          subscribers.delete(matchId);
-        }
-      }
-    });
   });
 
   console.log("WebSocket server initialized at /ws");

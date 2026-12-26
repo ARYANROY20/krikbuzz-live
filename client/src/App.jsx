@@ -10,6 +10,7 @@ import {
   fetchChatHistory,
   fetchLeaderboard,
   fetchMyPrediction,
+  getApiConfigurationError,
   postChatMessage,
   submitPrediction,
 } from "./lib/chatApi.js";
@@ -159,6 +160,13 @@ function Commentary({ matchId, onConnectionChange }) {
 
     const connect = () => {
       if (disposed) return;
+      const configurationError = getApiConfigurationError();
+      if (configurationError) {
+        updateConnection("disconnected");
+        setError(configurationError);
+        setLoading(false);
+        return;
+      }
       updateConnection(reconnectAttempt === 0 ? "connecting" : "reconnecting");
       socket = new WebSocket(createMatchWebSocketUrl(matchId, undefined, lastSeqRef.current));
       socket.onopen = () => { if (!disposed) updateConnection("connected"); };
@@ -516,6 +524,13 @@ function FanChat({ matchId, session, onSessionChange }) {
 
     const connect = () => {
       if (disposed) return;
+      const configurationError = getApiConfigurationError();
+      if (configurationError) {
+        setConnection("disconnected");
+        setChatError(configurationError);
+        setHistoryLoading(false);
+        return;
+      }
       setConnection("connecting");
       socket = new WebSocket(createChatWebSocketUrl(matchId, cycleRef.current));
       socketRef.current = socket;
@@ -714,6 +729,13 @@ function App() {
     };
     const connect = () => {
       if (disposed) return;
+      const configurationError = getApiConfigurationError();
+      if (configurationError) {
+        connection = "disconnected";
+        feedError = configurationError;
+        publish();
+        return;
+      }
       connection = reconnectAttempt === 0 ? "connecting" : "reconnecting";
       publish();
       socket = new WebSocket(createMatchWebSocketUrl(selectedMatchId, undefined, currentState.lastSeq));

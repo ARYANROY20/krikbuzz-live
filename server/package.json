@@ -13,6 +13,9 @@
     "test:ask": "node --test seed/testAskMatch.js",
     "test:admin-simulator": "node --test seed/testSimulatorAdmin.js",
     "test:prediction-read": "node --test seed/testPredictionRead.js",
+    "test:deployment-safety": "node --test seed/testDeploymentSafety.js",
+    "test:ask-rate-limit": "node --test seed/testAskRateLimiter.js",
+    "test:websocket-reliability": "node --test seed/testWebSocketReliability.js",
     "test:simulator": "node seed/testSimulatorIntegration.js",
     "migrate:prediction-cycle-index": "node seed/migratePredictionCycleIndex.js"
   },

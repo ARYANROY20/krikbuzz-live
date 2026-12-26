@@ -242,3 +242,10 @@ export const startMatchSimulator = (matchId = "demo", intervalMs = 2500, options
 };
 
 export const isMatchSimulatorRunning = (matchId) => simulatorHandles.has(matchId);
+
+export const stopMatchSimulator = async (matchId) => {
+  const handle = simulatorHandles.get(matchId);
+  if (!handle) return false;
+  await handle.stop();
+  return true;
+};
