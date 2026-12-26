@@ -38,6 +38,24 @@ export const fetchBallHistory = (matchId, since = 0, options = {}) => {
   );
 };
 
+export const submitPrediction = (matchId, { innings, over, bucket }, token, options = {}) => requestJson(
+  `/api/matches/${encodeURIComponent(matchId)}/predictions`,
+  { ...options, method: "POST", token, body: { innings, over, bucket } },
+);
+
+export const fetchMyPrediction = (matchId, { cycleId, innings, over }, token, options = {}) => {
+  const query = new URLSearchParams({ cycleId: String(cycleId), innings: String(innings), over: String(over) });
+  return requestJson(
+    `/api/matches/${encodeURIComponent(matchId)}/predictions/me?${query}`,
+    { ...options, token },
+  );
+};
+
+export const fetchLeaderboard = (matchId, options = {}) => requestJson(
+  `/api/matches/${encodeURIComponent(matchId)}/leaderboard`,
+  options,
+);
+
 export const fetchChatHistory = (matchId, cycleId, options = {}) => {
   const cycleQuery = cycleId === undefined ? "" : `?cycleId=${encodeURIComponent(cycleId)}`;
   return requestJson(`/api/matches/${encodeURIComponent(matchId)}/chat${cycleQuery}`, options);

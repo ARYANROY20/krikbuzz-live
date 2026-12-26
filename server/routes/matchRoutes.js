@@ -11,6 +11,7 @@ import { startSimulator } from '../controllers/simulatorController.js';
 import {
   createPrediction,
   fetchLeaderboard,
+  getMyPrediction,
 } from '../controllers/predictionController.js';
 
 import { adminOnly, protect } from '../middleware/authMiddleware.js';
@@ -28,6 +29,7 @@ router.post('/:id/chat', protect, postChatMessage);
 
 // Prediction APIs
 router.post('/:id/predictions', protect, createPrediction);
+router.get('/:id/predictions/me', protect, getMyPrediction);
 router.get('/:id/leaderboard', fetchLeaderboard);
 
 export default router;

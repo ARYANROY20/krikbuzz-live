@@ -3,6 +3,37 @@ import {
   submitPrediction,
   getLeaderboard,
 } from "../services/predictionService.js";
+import Match from "../models/Match.js";
+import Prediction from "../models/Prediction.js";
+
+export const createMyPredictionController = ({ MatchModel = Match, PredictionModel = Prediction } = {}) => async (req, res) => {
+  const { cycleId, innings, over } = req.query;
+  const parsed = [cycleId, innings, over].map((value) => Number(value));
+  if ([cycleId, innings, over].some((value) => value === undefined) ||
+      !parsed.every(Number.isSafeInteger) || parsed[0] < 1 || parsed[1] < 1 || parsed[2] < 0) {
+    return res.status(400).json({ message: "Valid cycleId, innings and over are required" });
+  }
+  try {
+    const match = await MatchModel.findOne({ matchId: req.params.id }).lean();
+    if (!match) return res.status(404).json({ message: "Match not found" });
+    const activeCycle = match.cycleId ?? 1;
+    if (parsed[0] !== activeCycle || parsed[1] !== match.currentInnings) {
+      return res.status(409).json({ message: "Prediction context changed; refresh match state." });
+    }
+    const prediction = await PredictionModel.findOne({
+      matchId: req.params.id,
+      cycleId: activeCycle,
+      userId: req.user._id,
+      innings: parsed[1],
+      over: parsed[2],
+    }).lean();
+    return res.status(200).json({ matchId: req.params.id, cycleId: activeCycle, innings: parsed[1], over: parsed[2], prediction });
+  } catch {
+    return res.status(500).json({ message: "Server error while fetching prediction" });
+  }
+};
+
+export const getMyPrediction = createMyPredictionController();
 
 // Submit a prediction.
 export const createPrediction = async (req, res) => {

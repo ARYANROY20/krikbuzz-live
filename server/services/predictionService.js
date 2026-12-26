@@ -248,6 +248,8 @@ export const getLeaderboard = async (matchId) => {
         _id: "$userId",
         totalPoints: { $sum: "$points" },
         predictionsCount: { $sum: 1 },
+        exactPredictions: { $sum: { $cond: [{ $eq: ["$points", 10] }, 1, 0] } },
+        adjacentPredictions: { $sum: { $cond: [{ $eq: ["$points", 3] }, 1, 0] } },
       },
     },
     {
@@ -268,6 +270,8 @@ export const getLeaderboard = async (matchId) => {
         name: "$user.name",
         totalPoints: 1,
         predictionsCount: 1,
+        exactPredictions: 1,
+        adjacentPredictions: 1,
       },
     },
     {

@@ -8,10 +8,14 @@ import {
   fetchMatches,
   fetchCommentaryHistory,
   fetchChatHistory,
+  fetchLeaderboard,
+  fetchMyPrediction,
   postChatMessage,
+  submitPrediction,
 } from "./lib/chatApi.js";
 import { mergeCommentaryEntries } from "./lib/commentary.js";
 import { appendBallEvents, buildMatchView, emptyBallState, loadLiveMatch, replayMissedBalls } from "./lib/liveMatch.js";
+import { createPredictionSubmitter, getLeaderboardState, getPredictionAccess, getPredictionContext, readLeaderboard } from "./lib/predictions.js";
 const DEMO_MATCH_ID = "demo";
 const icons = {
   pitch: "M8 3h8v18H8zM6 7h12M6 17h12",
@@ -50,12 +54,8 @@ function LiveDot() {
 function CardTitle({ icon, children, aside }) {
   return <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-2 gap-y-1.5"><h2 className="flex min-w-0 items-center gap-2.5 font-display text-[20px] leading-none font-bold tracking-[.025em] uppercase sm:text-[23px]"><Icon name={icon} className="text-muted" />{children}</h2>{aside}</div>;
 }
-const fans = [
-  { name: "CoverDriveKing", initials: "CK", points: "2,480", color: "bg-raised text-gold" },
-  { name: "YorkerQueen", initials: "YQ", points: "2,310", color: "bg-raised text-steel" },
-  { name: "CricketNerd", initials: "CN", points: "2,185", color: "bg-raised text-ink" }
-];
 const suggestedQuestion = "Who scored the most runs in this innings?";
+const postPredictionOnce = createPredictionSubmitter(submitPrediction);
 function Hero({ feed, matchView, loading, error }) {
   const [photo, setPhoto] = useState("/krikbuzz-night-broadcast.png");
   const live = feed === "connected";
@@ -311,31 +311,122 @@ function MatchPulse({ open, matchView }) {
     </div>
   </section>;
 }
-function Prediction({ pick, setPick, submitted, submit, locked }) {
+function Prediction({ matchView, session, onLogin }) {
+  const currentInnings = matchView?.currentInnings;
+  const inningsNumber = currentInnings?.inningsNumber;
+  const legalBalls = currentInnings?.legalBalls;
+  const wickets = currentInnings?.wickets;
+  const inningsStatus = currentInnings?.status;
+  const matchId = matchView?.matchId;
+  const cycleId = matchView?.cycleId;
+  const matchStatus = matchView?.status;
+  const maxOvers = matchView?.maxOvers;
+  const context = useMemo(() => getPredictionContext({
+    matchId,
+    cycleId,
+    status: matchStatus,
+    maxOvers,
+    currentInnings: inningsNumber === undefined ? null : { inningsNumber, legalBalls, wickets, status: inningsStatus },
+  }), [
+    matchId, cycleId, matchStatus, maxOvers, inningsNumber, legalBalls, wickets, inningsStatus,
+  ]);
+  const [pick, setPick] = useState("");
+  const [saved, setSaved] = useState(null);
+  const [lookup, setLookup] = useState({ key: "", loading: false, error: "" });
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    if (!context || !session?.token) {
+      return () => { active = false; };
+    }
+    fetchMyPrediction(context.matchId, context, session.token).then((result) => {
+      if (!active) return;
+      setSaved(result.prediction ?? null);
+      setPick(result.prediction?.bucket ?? "");
+      setLookup({ key: context.key, error: "" });
+    }).catch((requestError) => {
+      if (!active) return;
+      setLookup({ key: context.key, error: requestError.message || "Unable to load your prediction." });
+    });
+    return () => { active = false; };
+  }, [context, session?.token]);
+  const loadingSaved = Boolean(context && session?.token && lookup.key !== context.key);
+  const locked = !context || context.locked;
+  const access = getPredictionAccess(session, context);
+  const submit = async () => {
+    if (!pick || !context || locked || !session?.token || pending || saved) return;
+    setPending(true);
+    setError("");
+    try {
+      const result = await postPredictionOnce(context, pick, session.token);
+      if (result?.duplicate) return;
+      setSaved(result.prediction ?? { bucket: pick });
+    } catch (requestError) {
+      if (requestError.status === 409) {
+        const message = /locked|started/i.test(requestError.message)
+          ? "That over has started. Predictions are locked."
+          : "A prediction already exists or this over is no longer eligible.";
+        setError(message);
+        if (!/locked|started/i.test(requestError.message)) {
+          try {
+            const latest = await fetchMyPrediction(context.matchId, context, session.token);
+            setSaved(latest.prediction ?? null);
+            setPick(latest.prediction?.bucket ?? pick);
+          } catch { /* Keep the server rejection visible. */ }
+        }
+      } else setError(requestError.message || "Unable to submit prediction. Please try again.");
+    } finally { setPending(false); }
+  };
+  const submitted = saved?.bucket;
   return <section id="predictions" className={`${frame} grid gap-5 py-8 sm:py-12 lg:grid-cols-[0.8fr_1.2fr] lg:items-start lg:gap-12`} aria-labelledby="prediction-heading">
     <div className="min-w-0">
-      <p className={`${caps} text-lime`}>Fan predictions / Over 20</p>
+      <p className={`${caps} text-lime`}>Fan predictions / {context ? `Innings ${context.innings} · Over ${context.over + 1}` : "Unavailable"}</p>
       <h2 id="prediction-heading" className="mt-2 font-display text-[clamp(2.75rem,5vw,5.5rem)] leading-[.86] font-extrabold uppercase">Call the next over.</h2>
-      <p className="mt-3 text-base text-muted">How many runs will India score next over?</p>
+      <p className="mt-3 text-base text-muted">How many runs will {matchView?.currentInnings?.battingTeam ?? "the batting side"} score next over?</p>
     </div>
     <div className="min-w-0">
+      {access === "login-required" && <p className="mb-3 text-sm text-gold" role="status">Sign in to save a prediction to your account. <button type="button" onClick={onLogin} className="min-h-11 font-semibold underline underline-offset-4">Sign in</button></p>}
+      {!context && <p className="mb-3 text-sm text-muted" role="status">Prediction details are unavailable until match data loads.</p>}
+      {loadingSaved && <p className="mb-3 text-sm text-muted" role="status">Loading your saved prediction…</p>}
+      {lookup.error && <p className="mb-3 text-sm text-live" role="alert">{lookup.error}</p>}
       <div className="grid grid-cols-3 border-y border-line" role="group" aria-label="Run range">
-        {["0\u20135", "6\u201310", "11+"].map((range, i) => {
-    const selected = range === (submitted || pick);
-    return <button type="button" key={range} aria-pressed={selected} disabled={!!submitted || locked} onClick={() => setPick(range)} className={`flex min-h-18 flex-col items-center justify-center border-t-2 px-1 py-2 transition-colors ${i ? "border-l border-l-line" : ""} ${selected ? "border-t-lime bg-lime text-night" : "border-t-transparent enabled:hover:border-t-lime enabled:hover:text-lime"}`}><span className="font-display text-[clamp(2.1rem,4.2vw,4rem)] leading-none font-bold">{range}</span><span className="text-sm font-medium">runs</span></button>;
+        {[{ value: "0-5", label: "0–5" }, { value: "6-10", label: "6–10" }, { value: "11+", label: "11+" }].map(({ value, label }, i) => {
+    const selected = value === (submitted || pick);
+    return <button type="button" key={value} aria-pressed={selected} disabled={Boolean(submitted) || locked || pending || loadingSaved || !session?.token} onClick={() => setPick(value)} className={`flex min-h-18 flex-col items-center justify-center border-t-2 px-1 py-2 transition-colors ${i ? "border-l border-l-line" : ""} ${selected ? "border-t-lime bg-lime text-night" : "border-t-transparent enabled:hover:border-t-lime enabled:hover:text-lime"}`}><span className="font-display text-[clamp(2.1rem,4.2vw,4rem)] leading-none font-bold">{label}</span><span className="text-sm font-medium">runs</span></button>;
   })}
       </div>
       <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-        <p className="text-sm text-muted" aria-live="polite">{submitted ? `${submitted} runs \xB7 saved for this session` : locked ? "The prediction window has closed." : "Locks when over 20 starts."}</p>
-        <button type="button" disabled={!pick || !!submitted || locked} onClick={submit} className="flex min-h-11 w-full items-center justify-center gap-2 border border-line px-3 font-bold text-lime enabled:hover:border-lime disabled:text-muted min-[430px]:w-auto">{submitted ? <><Icon name="check" size={16} /> Submitted</> : locked ? <><Icon name="lock" size={16} /> Locked</> : <>Submit prediction <Icon name="arrow" size={16} /></>}</button>
+        <p className="text-sm text-muted" aria-live="polite">{submitted ? `${submitted} runs · saved to your account` : locked ? "This over is locked or the innings is not active." : "Prediction locks when the over starts."}</p>
+        <button type="button" disabled={!pick || Boolean(submitted) || locked || pending || loadingSaved || !session?.token} onClick={submit} className="flex min-h-11 w-full items-center justify-center gap-2 border border-line px-3 font-bold text-lime enabled:hover:border-lime disabled:text-muted min-[430px]:w-auto">{pending ? "Submitting…" : submitted ? <><Icon name="check" size={16} /> Submitted</> : locked ? <><Icon name="lock" size={16} /> Locked</> : <>Submit prediction <Icon name="arrow" size={16} /></>}</button>
       </div>
+      {error && <p className="mt-2 text-sm text-live" role="alert">{error}</p>}
     </div>
   </section>;
 }
-function Leaderboard({ open, full = false }) {
+function Leaderboard({ matchId, refreshKey = 0, open, full = false }) {
+  const [state, setState] = useState({ key: "", loading: true, error: "", rows: [] });
+  const [retry, setRetry] = useState(0);
+  const requestKey = `${matchId}:${refreshKey}:${retry}`;
+  useEffect(() => {
+    let active = true;
+    let timer;
+    const load = async () => {
+      try {
+        const rows = await readLeaderboard(matchId, fetchLeaderboard);
+        if (active) setState({ key: requestKey, loading: false, error: "", rows });
+      } catch (error) {
+        if (active) setState({ key: requestKey, loading: false, error: error.message || "Unable to load leaderboard.", rows: [] });
+      }
+    };
+    timer = window.setTimeout(load, refreshKey ? 400 : 0);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [matchId, refreshKey, retry, requestKey]);
+  const loading = state.key !== requestKey || state.loading;
+  const viewState = getLeaderboardState({ loading, error: state.error, rows: state.rows });
   return <section className={full ? "" : `${card} p-4 sm:px-5`}>
     <CardTitle icon="ranks" aside={<span className={`${caps} shrink-0 whitespace-nowrap text-muted`}>Match ranks</span>}>Fan Leaderboard</CardTitle>
-    <ol className="mt-2 divide-y divide-line">{fans.map((fan, i) => <li key={fan.name} className="flex min-h-11 items-center gap-2.5 py-1.5"><span className={`w-5 shrink-0 font-display text-xl font-bold ${i === 0 ? "text-gold" : "text-muted"}`}>0{i + 1}</span><span aria-hidden="true" className={`grid size-7 shrink-0 place-items-center rounded-full text-xs font-bold ${fan.color}`}>{fan.initials}</span><strong className="min-w-0 flex-1 break-words text-sm">{fan.name}</strong><span className="shrink-0 whitespace-nowrap text-sm font-semibold text-muted">{fan.points} pts</span></li>)}</ol>
+    {viewState === "loading" ? <p role="status" className="py-4 text-muted">Loading leaderboard…</p> : viewState === "error" ? <div className="py-3"><p role="alert" className="text-live">{state.error}</p><button type="button" className="mt-2 min-h-11 font-semibold text-lime" onClick={() => setRetry((value) => value + 1)}>Retry</button></div> : viewState === "empty" ? <p role="status" className="py-4 text-muted">No evaluated predictions yet.</p> : <ol className="mt-2 divide-y divide-line">{state.rows.map((fan) => <li key={fan.userId ?? fan.name} className="flex flex-wrap min-h-11 items-center gap-x-2.5 gap-y-1 py-2"><span className="w-7 shrink-0 font-display text-xl font-bold text-muted">#{fan.rank}</span><strong className="min-w-0 flex-1 break-words text-sm">{fan.name}</strong><span className="shrink-0 whitespace-nowrap text-sm font-semibold text-lime">{fan.totalPoints} pts</span><span className="basis-full pl-9 text-xs text-muted">Exact {fan.exactPredictions ?? 0} · Adjacent {fan.adjacentPredictions ?? 0} · Predictions {fan.predictionsCount ?? 0}</span></li>)}</ol>}
     {open && <button className="flex min-h-11 items-center gap-2 font-semibold text-lime hover:text-ink" onClick={open}>View leaderboard <Icon name="arrow" size={16} /></button>}
   </section>;
 }
@@ -553,10 +644,8 @@ function App() {
   const matchView = useMemo(() => buildMatchView(selectedMatch, liveState.balls), [selectedMatch, liveState.balls]);
   const liveLoading = liveState.matchId !== selectedMatchId || liveState.loading;
   const liveConnection = liveState.matchId === selectedMatchId ? liveState.connection : "connecting";
-  const [pick, setPick] = useState("");
-  const [submitted, setSubmitted] = useState("");
-  const [locked, setLocked] = useState(false);
   const [chatSession, setChatSession] = useState(null);
+  const [leaderboardRefreshVersion, setLeaderboardRefreshVersion] = useState(0);
   const [modal, setModal] = useState("matches");
   const dialog = useRef(null);
   const closeButton = useRef(null);
@@ -633,7 +722,11 @@ function App() {
         let payload;
         try { payload = JSON.parse(event.data); } catch { return; }
         if (payload.type === "ball" && payload.ball?.matchId === selectedMatchId) {
+          const previousSeq = currentState.lastSeq;
           ingest([payload.ball]);
+          if (currentState.lastSeq > previousSeq && payload.ball.ball === 6 && !["wide", "no-ball"].includes(payload.ball.extraType)) {
+            setLeaderboardRefreshVersion((value) => value + 1);
+          }
           if (Number.isSafeInteger(payload.ball.cycleId) && payload.ball.cycleId !== knownCycleId) {
             knownCycleId = payload.ball.cycleId;
             void fetchMatches().then((result) => {
@@ -736,10 +829,10 @@ function App() {
           <summary aria-label="Profile and demo settings" className="flex min-h-11 min-w-11 cursor-pointer list-none items-center justify-end gap-1 sm:gap-1.5"><span className="grid size-8 place-items-center rounded-full border border-line bg-raised text-xs font-bold">JD</span><Icon name="down" size={14} className="text-muted" /></summary>
           <div className={`${card} absolute right-0 z-20 w-56 max-w-[calc(100vw-2rem)] p-3 shadow-xl`}>
             <strong>Jamie D.</strong><p className="mt-1 text-muted">Match centre demo</p>
-            <button className="mt-2 min-h-11 w-full border-t border-line text-left hover:text-lime" onClick={(e) => {
-    setLocked((l) => !l);
+          <button className="mt-2 min-h-11 w-full border-t border-line text-left hover:text-lime" onClick={(e) => {
+    open("chat");
     e.currentTarget.closest("details")?.removeAttribute("open");
-  }}>{locked ? "Unlock predictions" : "Lock predictions"}</button>
+  }}>{chatSession?.token ? `Signed in as ${chatSession.user?.name ?? "fan"}` : "Sign in or create account"}</button>
           </div>
         </details>
         <button ref={menuButton} type="button" aria-label={menuOpen ? "Close navigation menu" : "Open navigation menu"} aria-expanded={menuOpen} aria-controls="mobile-nav" onClick={(e) => { e.currentTarget.closest("header")?.querySelector("details")?.removeAttribute("open"); setMenuOpen((o) => !o); }} className={`grid size-11 shrink-0 place-items-center border transition-colors hover:text-lime md:hidden ${menuOpen ? "border-lime/60 bg-raised text-lime" : "border-line bg-raised/60 text-ink"}`}>{menuOpen ? <X size={20} strokeWidth={1.75} aria-hidden="true" /> : <Menu size={20} strokeWidth={1.75} aria-hidden="true" />}</button>
@@ -754,9 +847,7 @@ function App() {
         <aside className="min-w-0 border-t border-line pt-6 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-8 xl:pl-12"><MatchPulse open={() => open("stats")} matchView={matchView} /></aside>
       </div>
       <Insight matchId={selectedMatchId} />
-      <Prediction pick={pick} setPick={setPick} submitted={submitted} submit={() => {
-    if (pick && !locked) setSubmitted(pick);
-  }} locked={locked} />
+      <Prediction key={`${selectedMatchId}:${matchView?.cycleId ?? 1}:${matchView?.currentInnings?.inningsNumber ?? 0}:${Math.floor((matchView?.currentInnings?.legalBalls ?? 0) / 6) + ((matchView?.currentInnings?.legalBalls ?? 0) % 6 === 0 ? 0 : 1)}:${chatSession?.user?._id ?? "guest"}`} matchView={matchView} session={chatSession} onLogin={() => open("chat")} />
     </main>
     <footer className="border-t border-line bg-panel">
       <div className={`${frame} flex flex-wrap items-center justify-between gap-x-8 gap-y-3 py-6`}>
@@ -785,7 +876,7 @@ function App() {
       </section>}
       {modal === "scorecard" && <Scorecard matchView={matchView} loading={matchesLoading || (!matchesError && liveLoading)} error={matchesError || liveState.error} />}
       {modal === "stats" && <Stats matchView={matchView} />}
-      {modal === "leaderboard" && <Leaderboard full />}
+      {modal === "leaderboard" && <Leaderboard matchId={selectedMatchId} refreshKey={leaderboardRefreshVersion} full />}
       {modal === "chat" && <FanChat matchId={selectedMatchId} session={chatSession} onSessionChange={setChatSession} />}
     </dialog>
   </>;
