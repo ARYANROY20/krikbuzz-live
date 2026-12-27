@@ -83,7 +83,15 @@ The API routes are mounted in `server/routes`: `GET /api/health`; `POST /api/aut
 
 `node seed/seedDemoMatch.js` from `server` can create a `demo` India vs Australia T20 match if one does not already exist. It requires a configured MongoDB connection and writes to that database. It does not create a user account.
 
-There are no test login credentials or pre-created account records supplied by the repository. A fan account can be created through the app's signup flow or `POST /api/auth/signup`; it needs a name, email, and password of at least eight characters. Signup assigns the `fan` role. There is no public admin signup. The protected simulator endpoint requires an existing user whose database role is `admin`; the repository does not provision one.
+### Test login
+
+Use this pre-created fan account to evaluate authenticated fan features:
+
+- **Email:** `aryan.test@example.com`
+- **Password:** `Krikbuzz@123`
+- **Role:** `fan`
+
+Fan accounts can also be created through the app's signup flow or `POST /api/auth/signup`; signup requires a name, email, and password of at least eight characters. There is no public admin signup. The protected simulator endpoint requires an existing user whose database role is `admin`; the repository does not provision one.
 
 ## Tests and verification
 
