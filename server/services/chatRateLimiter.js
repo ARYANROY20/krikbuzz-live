@@ -35,13 +35,6 @@ export const createChatRateLimiter = ({
       return { allowed: true, retryAfterMs: 0 };
     },
 
-    // TEMPORARY: supports safe controller diagnostics; remove with that instrumentation.
-    getAttemptCount(userId) {
-      const cutoff = now() - windowMs;
-      const timestamps = attemptsByUser.get(String(userId)) ?? [];
-      return timestamps.filter((entry) => entry > cutoff).length;
-    },
-
     // Exposed for focused unit tests and operational visibility.
     get trackedUsers() {
       return attemptsByUser.size;

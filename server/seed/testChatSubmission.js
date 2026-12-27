@@ -160,12 +160,6 @@ test("six authenticated HTTP chat posts return 201 five times then 429, with an 
     return { ...record, _id: `rate-chat-${persisted.length}`, createdAt: new Date() };
   };
 
-  const capturedLogs = [];
-  const originalConsoleInfo = console.info;
-  console.info = (...args) => {
-    capturedLogs.push(args);
-  };
-
   const app = express();
   app.use(express.json());
   app.post(
@@ -238,82 +232,12 @@ test("six authenticated HTTP chat posts return 201 five times then 429, with an 
     await afterExpiry.arrayBuffer();
     assert.equal(persisted.length, 7);
     assert.equal(broadcasted.length, 7);
-
-    // Diagnostic logs contain only the approved fingerprint and metadata.
-    const diagLogs = capturedLogs
-      .filter(([label]) => label === "Temporary chat rate-limit diagnostic")
-      .map(([, payload]) => payload);
-    assert.equal(diagLogs.length, 8);
-    assert.deepEqual(
-      diagLogs.slice(0, 6).map((entry) => ({ attempts: entry.attempts, decision: entry.decision })),
-      [
-        { attempts: 1, decision: "allowed" },
-        { attempts: 2, decision: "allowed" },
-        { attempts: 3, decision: "allowed" },
-        { attempts: 4, decision: "allowed" },
-        { attempts: 5, decision: "allowed" },
-        { attempts: 5, decision: "rate_limited" },
-      ],
-    );
-    assert.equal(diagLogs[6].attempts, 1);
-    assert.equal(diagLogs[6].decision, "allowed");
-    assert.equal(diagLogs[7].attempts, 1);
-    assert.equal(diagLogs[7].decision, "allowed");
-
-    const serialized = JSON.stringify(diagLogs);
-    assert.equal(serialized.includes("rate-user-one"), false);
-    assert.equal(serialized.includes("rate-user-two"), false);
-    assert.equal(serialized.includes("Message "), false);
-    assert.equal(serialized.includes(testJwtSecret), false);
-    for (const entry of diagLogs) {
-      assert.deepEqual(Object.keys(entry).sort(), ["attempts", "decision", "pid", "uptime", "userHash"]);
-      assert.match(entry.userHash, /^[0-9a-f]{12}$/);
-      assert.equal(entry.pid, process.pid);
-      assert.equal(typeof entry.uptime, "number");
-    }
   } finally {
-    console.info = originalConsoleInfo;
     await new Promise((resolve) => server.close(resolve));
     Match.findOne = originalFindOne;
     Chat.create = originalCreate;
     User.findById = originalFindUserById;
     if (oldJwtSecret === undefined) delete process.env.JWT_SECRET;
     else process.env.JWT_SECRET = oldJwtSecret;
-  }
-});
-
-test("diagnostic logging failures do not alter HTTP status or rate-limit decisions", async () => {
-  Match.findOne = async () => ({ cycleId: 1 });
-  Chat.create = async (record) => ({ ...record, _id: "diag-fail-id", createdAt: new Date() });
-
-  const innerLimiter = createChatRateLimiter({ limit: 5, windowMs: 10_000, now: () => 5_000 });
-  const faultyLimiter = {
-    consume: (id) => innerLimiter.consume(id),
-    getAttemptCount: () => {
-      throw new Error("diagnostic counter failure");
-    },
-  };
-
-  const originalConsoleInfo = console.info;
-  console.info = () => {
-    throw new Error("console failure");
-  };
-
-  const handler = createPostChatMessage({
-    limiter: faultyLimiter,
-    moderate: async () => ({ flagged: false }),
-    broadcast() {},
-  });
-
-  try {
-    const statuses = [];
-    for (let index = 0; index < 6; index += 1) {
-      const res = await invoke(handler, { body: { text: `msg ${index + 1}` } });
-      statuses.push(res.statusCode);
-    }
-    assert.deepEqual(statuses, [201, 201, 201, 201, 201, 429]);
-  } finally {
-    console.info = originalConsoleInfo;
-    restore();
   }
 });
