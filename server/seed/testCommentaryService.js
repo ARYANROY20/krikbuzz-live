@@ -6,101 +6,59 @@ import {
   getCommentaryFailureDiagnostic,
   generateAndPersistCommentary,
   generateBallCommentary,
+  shouldGenerateCommentary,
 } from "../services/commentaryService.js";
+import { GeminiServiceError } from "../services/geminiService.js";
 
 const ball = {
   matchId: "demo", cycleId: 2, seq: 123, innings: 1, over: 4, ball: 2,
   batter: "Batter", bowler: "Bowler", runs: 4, extras: 0,
   extraType: null, totalRuns: 4, isWicket: false, wicketType: null,
 };
-const response = (payload, ok = true) => ({ ok, json: async () => payload });
-const output = (text) => ({ output: [{ content: [{ type: "output_text", text }] }] });
-
-test("generation uses the Responses API and validates concise grounded text", async () => {
+test("commentary uses the shared Gemini service and sends only committed delivery context", async () => {
   let request;
   const text = await generateBallCommentary(ball, {
-    apiKey: "test-only-key",
-    model: "test-model",
-    fetchImpl: async (...args) => { request = args; return response(output("Four runs from the committed delivery.")); },
+    scoreboard: { innings: 1, battingTeam: "Alpha", runs: 4, wickets: 0, legalBalls: 2 },
+    generateText: async (value) => {
+      request = value;
+      return "Four runs from the committed delivery.";
+    },
   });
   assert.equal(text, "Four runs from the committed delivery.");
-  assert.equal(request[0], "https://api.openai.com/v1/responses");
-  const body = JSON.parse(request[1].body);
-  assert.equal(body.model, "test-model");
-  assert.match(body.input[1].content, /\"totalRuns\":4/);
-  assert.equal(request[1].headers.Authorization, "Bearer test-only-key");
+  assert.match(request.systemInstruction, /Do not invent players, scores, statistics, wickets, events/);
+  assert.match(request.contents, /\"totalRuns\":4/);
+  assert.match(request.contents, /\"battingTeam\":\"Alpha\"/);
 });
 
-test("missing key and provider failures reject safely", async () => {
-  await assert.rejects(
-    () => generateBallCommentary(ball, { apiKey: "", fetchImpl: async () => assert.fail("fetch called") }),
-    (error) => error instanceof CommentaryUnavailableError && error.category === "missing_configuration",
-  );
+test("Gemini provider errors stay generic and preserve safe diagnostic categories", async () => {
   const providerFailure = await generateBallCommentary(ball, {
-    apiKey: "test-only-key",
-    fetchImpl: async () => ({
-      ...response({}, false),
-      status: 429,
-      headers: { get: (name) => name === "x-request-id" ? "req_test-123" : null },
-    }),
+    generateText: async () => { throw new GeminiServiceError("provider_http_failure", 429); },
   }).catch((error) => error);
   assert.ok(providerFailure instanceof CommentaryUnavailableError);
   assert.equal(providerFailure.message, "Commentary generation is temporarily unavailable");
-  assert.deepEqual(getCommentaryFailureDiagnostic(providerFailure), {
-    category: "provider_http_failure", status: 429, requestId: "req_test-123",
-  });
+  assert.deepEqual(getCommentaryFailureDiagnostic(providerFailure), { category: "provider_http_failure", status: 429 });
   await assert.rejects(
-    () => generateBallCommentary(ball, { apiKey: "test-only-key", fetchImpl: async () => response({}, false) }),
-    (error) => error instanceof CommentaryUnavailableError && error.category === "provider_http_failure",
-  );
-});
-
-test("request timeout aborts and rejects safely", async () => {
-  const fetchImpl = (_url, options) => new Promise((_resolve, reject) => {
-    options.signal.addEventListener("abort", () => reject(new Error("private provider detail")), { once: true });
-  });
-  await assert.rejects(
-    () => generateBallCommentary(ball, { apiKey: "test-only-key", fetchImpl, timeoutMs: 5 }),
+    () => generateBallCommentary(ball, {
+      generateText: async () => { throw new GeminiServiceError("timeout_or_abort"); },
+    }),
     (error) => error instanceof CommentaryUnavailableError && error.category === "timeout_or_abort",
   );
 });
 
-test("network and JSON failures receive distinct safe categories", async () => {
-  const networkError = await generateBallCommentary(ball, {
-    apiKey: "test-only-key",
-    fetchImpl: async () => { throw new Error("private token=do-not-log"); },
-  }).catch((error) => error);
-  assert.ok(networkError instanceof CommentaryUnavailableError);
-  assert.equal(networkError.category, "network_failure");
-
-  const jsonError = await generateBallCommentary(ball, {
-    apiKey: "test-only-key",
-    fetchImpl: async () => ({ ok: true, json: async () => { throw new Error("private response body"); } }),
-  }).catch((error) => error);
-  assert.ok(jsonError instanceof CommentaryUnavailableError);
-  assert.equal(jsonError.category, "json_failure");
-});
-
-test("malformed, empty, multiline, and overlong responses are rejected", async () => {
-  for (const payload of [{}, output("   "), output("line one\nline two"), output("word ".repeat(41))]) {
+test("empty, multiline, and overlong Gemini output is rejected", async () => {
+  for (const text of ["", "   ", "line one\nline two", "word ".repeat(41)]) {
     await assert.rejects(
-      () => generateBallCommentary(ball, { apiKey: "test-only-key", fetchImpl: async () => response(payload) }),
+      () => generateBallCommentary(ball, { generateText: async () => text }),
       CommentaryUnavailableError,
     );
   }
-  const invalid = await generateBallCommentary(ball, {
-    apiKey: "test-only-key",
-    fetchImpl: async () => response({}),
-  }).catch((error) => error);
-  assert.ok(invalid instanceof CommentaryUnavailableError);
-  assert.equal(invalid.category, "invalid_model_output");
 });
 
-test("diagnostic metadata is allowlisted and provider request IDs are sanitized", () => {
+test("diagnostic metadata is allowlisted", () => {
   assert.deepEqual(getCommentaryFailureDiagnostic({
     category: "provider_http_failure",
     status: 600,
-    requestId: "req_test-123\nAuthorization: Bearer secret",
+    requestId: "req_test-123\nprovider secret",
     message: "private token=secret",
   }), { category: "provider_http_failure" });
   assert.deepEqual(getCommentaryFailureDiagnostic({
@@ -109,6 +67,22 @@ test("diagnostic metadata is allowlisted and provider request IDs are sanitized"
     requestId: "req_valid_123",
     message: "private prompt and secret",
   }), { category: "timeout_or_abort", status: 504, requestId: "req_valid_123" });
+});
+
+test("selective commentary triggers wickets, boundaries, milestone crossings and completed overs", () => {
+  assert.equal(shouldGenerateCommentary({ ...ball, runs: 0, isWicket: true, ball: 1 }), true);
+  assert.equal(shouldGenerateCommentary({ ...ball, runs: 4, isWicket: false, ball: 1 }), true);
+  assert.equal(shouldGenerateCommentary({ ...ball, runs: 1, totalRuns: 1, isWicket: false, ball: 6 }), true);
+  assert.equal(shouldGenerateCommentary({ ...ball, runs: 0, totalRuns: 1, isWicket: false, extraType: "wide", ball: 6 }), false);
+  assert.equal(shouldGenerateCommentary(
+    { ...ball, runs: 1, totalRuns: 1, isWicket: false, ball: 2 },
+    { runs: 50 },
+  ), true);
+  assert.equal(shouldGenerateCommentary(
+    { ...ball, runs: 1, totalRuns: 1, isWicket: false, ball: 2 },
+    { runs: 51 },
+  ), false);
+  assert.equal(shouldGenerateCommentary({ ...ball, runs: 1, totalRuns: 1, isWicket: false, ball: 2 }), false);
 });
 
 test("commentary persistence is unique and skips existing and raced duplicate records", async () => {

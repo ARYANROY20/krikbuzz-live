@@ -1,55 +1,64 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { GeminiServiceError } from "../services/geminiService.js";
 import {
   moderateChatMessage,
   ModerationUnavailableError,
 } from "../services/moderationService.js";
 
-const response = (payload, ok = true) => ({ ok, json: async () => payload });
-
-test("safe message calls the OpenAI moderation endpoint and accepts an unflagged result", async () => {
-  let call;
-  const result = await moderateChatMessage("hello", {
-    apiKey: "test-only-key",
-    fetchImpl: async (...args) => { call = args; return response({ results: [{ flagged: false }] }); },
+test("moderation asks Gemini for strict structured decisions and maps allow", async () => {
+  let request;
+  const result = await moderateChatMessage("Great shot!", {
+    generateText: async (value) => { request = value; return '{"decision":"allow"}'; },
   });
-  assert.equal(result.flagged, false);
-  assert.equal(call[0], "https://api.openai.com/v1/moderations");
-  assert.equal(call[1].headers.Authorization, "Bearer test-only-key");
-  assert.deepEqual(JSON.parse(call[1].body), { model: "omni-moderation-latest", input: "hello" });
+  assert.deepEqual(result, { flagged: false });
+  assert.equal(request.responseMimeType, "application/json");
+  assert.deepEqual(request.responseJsonSchema, {
+    type: "object",
+    properties: { decision: { type: "string", enum: ["allow", "reject"] } },
+    required: ["decision"],
+    additionalProperties: false,
+  });
+  assert.match(request.systemInstruction, /harassment, hate, threats, sexual content, spam, abusive language, dangerous content/);
+  assert.match(request.contents, /Great shot!/);
 });
 
-test("flagged result is returned to the caller for HTTP 422 handling", async () => {
-  const result = await moderateChatMessage("flagged", {
-    apiKey: "test-only-key",
-    fetchImpl: async () => response({ results: [{ flagged: true }] }),
+test("structured reject maps to the existing flagged contract", async () => {
+  const result = await moderateChatMessage("I will hurt you", {
+    generateText: async () => '{"decision":"reject"}',
   });
-  assert.equal(result.flagged, true);
+  assert.deepEqual(result, { flagged: true });
 });
 
-test("missing configuration, invalid response, provider failure, and timeout fail safely", async () => {
-  await assert.rejects(
-    () => moderateChatMessage("hello", { apiKey: "", fetchImpl: async () => response({}) }),
-    ModerationUnavailableError,
-  );
-  await assert.rejects(
-    () => moderateChatMessage("hello", { apiKey: "test-only-key", fetchImpl: async () => response({ results: [] }) }),
-    ModerationUnavailableError,
-  );
-  await assert.rejects(
-    () => moderateChatMessage("hello", { apiKey: "test-only-key", fetchImpl: async () => response({}, false) }),
-    ModerationUnavailableError,
-  );
-  await assert.rejects(
-    () => moderateChatMessage("hello", { apiKey: "test-only-key", fetchImpl: async () => { throw new Error("secret response detail"); } }),
-    ModerationUnavailableError,
-  );
+test("Gemini failures, timeout and safety blocks fail closed with a generic error", async () => {
+  for (const category of ["provider_http_failure", "timeout_or_abort", "blocked_output"]) {
+    await assert.rejects(
+      () => moderateChatMessage("private user message", {
+        generateText: async () => { throw new GeminiServiceError(category, 429); },
+      }),
+      (error) => error instanceof ModerationUnavailableError
+        && error.message === "Message moderation is temporarily unavailable",
+    );
+  }
+});
 
-  const timeoutFetch = (_url, options) => new Promise((_resolve, reject) => {
-    options.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
-  });
-  await assert.rejects(
-    () => moderateChatMessage("hello", { apiKey: "test-only-key", fetchImpl: timeoutFetch, timeoutMs: 5 }),
-    ModerationUnavailableError,
-  );
+test("empty, malformed and invalid structured decisions fail closed", async () => {
+  for (const output of [
+    "",
+    "not json",
+    "{}",
+    '{"decision":"maybe"}',
+    '{"decision":"allow","extra":true}',
+    "null",
+  ]) {
+    await assert.rejects(
+      () => moderateChatMessage("private user message", { generateText: async () => output }),
+      ModerationUnavailableError,
+    );
+  }
+});
+
+test("missing shared service and invalid message input fail closed", async () => {
+  await assert.rejects(() => moderateChatMessage("hello", { generateText: null }), ModerationUnavailableError);
+  await assert.rejects(() => moderateChatMessage(42), ModerationUnavailableError);
 });

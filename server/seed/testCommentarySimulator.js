@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { broadcastBallAndQueueCommentary } from "../services/matchSimulator.js";
 import { CommentaryUnavailableError } from "../services/commentaryService.js";
 
-const ball = { matchId: "demo", cycleId: 3, seq: 123, totalRuns: 4 };
+const ball = {
+  matchId: "demo", cycleId: 3, seq: 123, innings: 1, over: 0, ball: 2,
+  runs: 4, totalRuns: 4, isWicket: false,
+};
 
 test("simulator helper broadcasts before starting detached commentary work", async () => {
   const calls = [];
@@ -45,4 +48,32 @@ test("commentary failure is logged with safe diagnostic fields and does not esca
     category: "provider_http_failure", status: 401, requestId: "req_test-123",
   }]]);
   assert.doesNotMatch(JSON.stringify(errors), /do-not-log|private/);
+});
+
+test("every ball broadcasts when selective commentary is skipped", async () => {
+  const broadcasts = [];
+  let generationCalls = 0;
+  broadcastBallAndQueueCommentary({ ...ball, seq: 124, runs: 1, totalRuns: 1, ball: 2 }, {
+    broadcast: (matchId, committedBall) => broadcasts.push([matchId, committedBall.seq]),
+    generate: async () => { generationCalls += 1; return null; },
+    broadcastGenerated: () => assert.fail("skipped commentary must not be broadcast"),
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(broadcasts, [["demo", 124]]);
+  assert.equal(generationCalls, 0);
+});
+
+test("completed overs and milestone deliveries queue commentary", async () => {
+  const generated = [];
+  const generate = async (committedBall) => { generated.push(committedBall.seq); return null; };
+  for (const [seq, ballNumber, runs, totalRuns, scoreRuns] of [
+    [125, 6, 1, 1, 20],
+    [126, 2, 1, 1, 50],
+  ]) {
+    broadcastBallAndQueueCommentary({ ...ball, seq, ball: ballNumber, runs, totalRuns }, {
+      broadcast: () => {}, generate, scoreboard: { runs: scoreRuns },
+    });
+  }
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(generated, [125, 126]);
 });

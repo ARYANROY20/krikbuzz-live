@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { GeminiServiceError } from "../services/geminiService.js";
 import { createAskMatchController } from "../controllers/askMatchController.js";
 import {
   AskMatchNotFoundError,
@@ -12,8 +13,6 @@ import {
   MAX_CONTEXT_BALLS,
 } from "../services/askMatchService.js";
 
-const response = (payload, ok = true) => ({ ok, json: async () => payload });
-const output = (text) => ({ output: [{ content: [{ type: "output_text", text }] }] });
 const makeRes = () => ({
   statusCode: 200,
   status(code) { this.statusCode = code; return this; },
@@ -67,28 +66,27 @@ test("missing match and unavailable provider map to safe HTTP errors", async () 
   assert.doesNotMatch(JSON.stringify(res.body), /provider|key|secret/i);
 });
 
-test("missing API key, provider failure, timeout, empty and malformed output fail safely", async () => {
+test("provider failures, timeouts, empty and malformed output fail safely", async () => {
   await assert.rejects(
-    () => generateMatchAnswer("score?", {}, { apiKey: "", fetchImpl: async () => assert.fail("fetch called") }),
+    () => generateMatchAnswer("score?", {}, {
+      generateText: async () => { throw new GeminiServiceError("provider_http_failure", 429); },
+    }),
     AskMatchUnavailableError,
   );
   await assert.rejects(
-    () => generateMatchAnswer("score?", {}, { apiKey: "test-only-key", fetchImpl: async () => response({}, false) }),
+    () => generateMatchAnswer("score?", {}, {
+      generateText: async () => { throw new GeminiServiceError("timeout_or_abort"); },
+    }),
     AskMatchUnavailableError,
   );
-  const delayedFetch = (_url, options) => new Promise((_resolve, reject) => {
-    options.signal.addEventListener("abort", () => reject(new Error("private provider detail")), { once: true });
-  });
   await assert.rejects(
-    () => generateMatchAnswer("score?", {}, { apiKey: "test-only-key", fetchImpl: delayedFetch, timeoutMs: 5 }),
+    () => generateMatchAnswer("score?", {}, { generateText: async () => "  " }),
     AskMatchUnavailableError,
   );
-  for (const payload of [{}, output("  "), output("a\nb")]) {
-    await assert.rejects(
-      () => generateMatchAnswer("score?", {}, { apiKey: "test-only-key", fetchImpl: async () => response(payload) }),
-      AskMatchUnavailableError,
-    );
-  }
+  await assert.rejects(
+    () => generateMatchAnswer("score?", {}, { generateText: async () => "a\nb" }),
+    AskMatchUnavailableError,
+  );
 });
 
 test("context is bounded, selected, aggregated, and loaded with reads only", async () => {
@@ -147,17 +145,20 @@ test("context is bounded, selected, aggregated, and loaded with reads only", asy
   // The model interfaces used above expose no create/update methods; loading context cannot write.
 });
 
-test("generation prompt receives the question and only compact structured context", async () => {
+test("Gemini receives the question and only compact persisted match context", async () => {
+  const context = { innings: [{ battingFigures: [{ name: "A Batter", runs: 40 }] }], ballCoverage: { truncated: false } };
   let request;
-  const answer = await generateMatchAnswer("Who scored most?", { innings: [], ballCoverage: { truncated: false } }, {
-    apiKey: "test-only-key",
-    fetchImpl: async (...args) => { request = args; return response(output("Stored figures do not show a batter total.")); },
+  const answer = await generateMatchAnswer("Who scored most?", context, {
+    generateText: async (value) => {
+      request = value;
+      return "A Batter has 40 runs in stored figures.";
+    },
   });
-  assert.equal(answer, "Stored figures do not show a batter total.");
-  const body = JSON.parse(request[1].body);
-  assert.match(body.input[0].content, /Do not invent/);
-  assert.match(body.input[1].content, /Who scored most\?/);
-  assert.match(body.input[1].content, /\"ballCoverage\"/);
+  assert.equal(answer, "A Batter has 40 runs in stored figures.");
+  assert.match(request.systemInstruction, /Do not invent/);
+  assert.match(request.contents, /Who scored most\?/);
+  assert.match(request.contents, /\"ballCoverage\"/);
+  assert.match(request.contents, /\"runs\":40/);
 });
 
 test("missing match is raised by the normal answer service", async () => {

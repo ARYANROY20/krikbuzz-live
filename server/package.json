@@ -11,6 +11,7 @@
     "test:chat": "node --test seed/testChatHistory.js seed/testChatSubmission.js seed/testChatWebSocket.js seed/testModerationService.js",
     "test:commentary": "node --test seed/testCommentaryService.js seed/testCommentaryHistory.js seed/testCommentarySimulator.js",
     "test:ask": "node --test seed/testAskMatch.js",
+    "test:gemini": "node --test seed/testGeminiService.js",
     "test:admin-simulator": "node --test seed/testSimulatorAdmin.js",
     "test:prediction-read": "node --test seed/testPredictionRead.js",
     "test:deployment-safety": "node --test seed/testDeploymentSafety.js",
@@ -24,6 +25,7 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "@google/genai": "^3.12.0",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",

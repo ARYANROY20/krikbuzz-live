@@ -21,7 +21,8 @@ Set these environment variables in the Render service dashboard:
 | `MONGODB_URI` | Atlas application connection string; keep it in Render secrets |
 | `JWT_SECRET` | Long random signing secret; keep it in Render secrets |
 | `CLIENT_URL` | Exact Vercel site origin, with no path, for example `https://your-project.vercel.app` |
-| `OPENAI_API_KEY` | OpenAI key; keep it in Render secrets |
+| `GEMINI_API_KEY` | Gemini Developer API key from Google AI Studio; keep it in Render secrets |
+| `GEMINI_MODEL` | Model available to the project's Gemini API tier, for example `gemini-3.5-flash-lite` |
 | `DEMO_SIMULATOR_ENABLED` | `false` for manual start only |
 
 Do not set API secrets in Vercel. Production startup refuses to run if `MONGODB_URI`, `JWT_SECRET`, or `CLIENT_URL` is missing. CORS and browser WebSocket connections accept only the configured `CLIENT_URL`; command-line/non-browser WebSocket clients with no `Origin` remain supported.
@@ -110,7 +111,7 @@ There is no public simulator control route. The API does not currently expose a 
 
 ## AI usage
 
-OpenAI usage is billed separately from Vercel, Render, and Atlas. The continuous simulator creates commentary-generation requests for committed balls; setting `DEMO_SIMULATOR_ENABLED=false` prevents automatic simulation and therefore prevents commentary from simulator-generated deliveries. Ask the Match and moderated chat can still call OpenAI when used. Configure provider-side spend alerts before enabling AI traffic.
+The backend uses the Gemini Developer API through the server-side `GEMINI_API_KEY`; do not add the key to Vercel or frontend variables. `GEMINI_MODEL` selects one model for commentary, Ask AI, and moderation. Gemini free-tier access is model- and project-specific and has finite request and token quotas. Commentary requests are limited to wickets, boundaries, score milestones, and completed overs; every committed ball is still broadcast. Ask AI and moderated fan chat call Gemini when used. This deployment does not enable paid billing or configure Vertex AI. Google states that free-tier prompts and responses may be used to improve its products, so avoid sending private or sensitive content under that tier; check Google's current pricing and data terms before enabling AI traffic.
 
 ## Health and operations
 

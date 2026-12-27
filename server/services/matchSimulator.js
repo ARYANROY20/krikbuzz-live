@@ -10,7 +10,11 @@ import {
   broadcastMatchComplete,
 } from "./websocket.js";
 import { evaluateCompletedOver } from "./predictionService.js";
-import { generateAndPersistCommentary, getCommentaryFailureDiagnostic } from "./commentaryService.js";
+import {
+  generateAndPersistCommentary,
+  getCommentaryFailureDiagnostic,
+  shouldGenerateCommentary,
+} from "./commentaryService.js";
 
 const simulatorHandles = new Map();
 
@@ -56,11 +60,13 @@ export const broadcastBallAndQueueCommentary = (
     generate = generateAndPersistCommentary,
     broadcastGenerated = broadcastCommentary,
     logger = console,
+    scoreboard = null,
   } = {},
 ) => {
   broadcast(ball.matchId, ball);
+  if (!shouldGenerateCommentary(ball, scoreboard)) return;
   Promise.resolve()
-    .then(() => generate(ball))
+    .then(() => generate(ball, { scoreboard }))
     .then((saved) => {
       if (!saved) return;
       broadcastGenerated(ball.matchId, {
@@ -192,6 +198,7 @@ export const startMatchSimulator = (matchId = "demo", intervalMs = 2500, options
       // The committed ball is broadcast with persisted seq, cycle, and innings.
       broadcastBallAndQueueCommentary(result.ball, {
         broadcast: (ballMatchId, ball) => broadcastBall(ballMatchId, ball),
+        scoreboard: result.scoreboard,
       });
       if (result.ball.ball === 6 && result.scoreboard.legalBalls % 6 === 0) {
         evaluateCompletedOver({
