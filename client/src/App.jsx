@@ -187,6 +187,15 @@ function Commentary({ matchId, onConnectionChange }) {
           void loadHistory(payload.cycleId);
         } else if (payload.type === "ball" && payload.ball?.matchId === matchId && Number.isSafeInteger(payload.seq)) {
           lastSeqRef.current = Math.max(lastSeqRef.current, payload.seq);
+          if (
+            Number.isSafeInteger(payload.ball.cycleId) &&
+            cycleRef.current !== null &&
+            cycleRef.current !== payload.ball.cycleId
+          ) {
+            cycleRef.current = payload.ball.cycleId;
+            setCycleId(payload.ball.cycleId);
+            setEntries([]);
+          }
         } else if (
           payload.type === "commentary" &&
           payload.matchId === matchId &&

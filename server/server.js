@@ -7,6 +7,7 @@ import authRoutes from './routes/authRoutes.js';
 
 import matchRoutes from './routes/matchRoutes.js';
 import { startMatchSimulator, stopMatchSimulator } from './services/matchSimulator.js';
+import { commentaryWorker } from './services/commentaryService.js';
 
 import { createServer } from 'node:http';
 import mongoose from 'mongoose';
@@ -52,6 +53,9 @@ const startServer = async () => {
     // Initialize WebSocket on the HTTP server.
     const websocketServer = initializeWebSocket(httpServer);
 
+    // Start background commentary worker to recover pending/expired jobs.
+    commentaryWorker.start();
+
     // Start listening for HTTP and WebSocket connections.
     httpServer.listen(PORT, () => {
       console.log(`Server running on port ${PORT}`);
@@ -64,7 +68,10 @@ const startServer = async () => {
       const shutdown = createGracefulShutdown({
         httpServer,
         websocketServer,
-        stopSimulator: () => stopMatchSimulator("demo"),
+        stopSimulator: async () => {
+          await stopMatchSimulator("demo");
+          await commentaryWorker.stop();
+        },
         disconnectDatabase: () => mongoose.disconnect(),
       });
       process.once("SIGTERM", () => { void shutdown("SIGTERM"); });

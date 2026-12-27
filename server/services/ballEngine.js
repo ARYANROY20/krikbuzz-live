@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import Ball from "../models/Ball.js";
+import CommentaryJob from "../models/CommentaryJob.js";
 import Match from "../models/Match.js";
 import {
   buildInitialInnings,
@@ -262,6 +263,32 @@ export const processBall = async (matchId, delivery) => {
             totalRuns,
             isWicket,
             wicketType,
+          },
+        ],
+        { session },
+      );
+
+      // Persist the durable commentary outbox job atomically with the ball.
+      const savedBall = savedBalls[0];
+      await CommentaryJob.create(
+        [
+          {
+            matchId,
+            cycleId: savedBall.cycleId ?? 1,
+            seq: nextSeq,
+            delivery: {
+              innings,
+              over,
+              ball,
+              batter: savedBall.batter,
+              bowler: savedBall.bowler,
+              runs,
+              extras,
+              extraType,
+              totalRuns,
+              isWicket,
+              wicketType,
+            },
           },
         ],
         { session },

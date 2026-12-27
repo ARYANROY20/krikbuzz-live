@@ -15,4 +15,11 @@ test("history and WebSocket commentary merge by match, cycle and sequence in ord
   assert.deepEqual(merged.map((entry) => entry.seq), [8, 9, 10]);
   assert.equal(merged.length, 3);
   assert.equal(merged.at(-1).text, "Ten (same event)");
+
+  // Out-of-order commentary arriving late still sorts by seq and ignores empty text.
+  const late = mergeCommentaryEntries(merged, [
+    { matchId: "demo", cycleId: 2, seq: 7, text: "Seven (late)", createdAt: "2026-01-01T00:00:07Z" },
+    { matchId: "demo", cycleId: 2, seq: 12, text: "   ", createdAt: "2026-01-01T00:00:12Z" },
+  ]);
+  assert.deepEqual(late.map((entry) => entry.seq), [7, 8, 9, 10]);
 });

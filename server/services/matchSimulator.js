@@ -11,9 +11,7 @@ import {
 } from "./websocket.js";
 import { evaluateCompletedOver } from "./predictionService.js";
 import {
-  generateAndPersistCommentary,
-  getCommentaryFailureDiagnostic,
-  shouldGenerateCommentary,
+  commentaryWorker,
 } from "./commentaryService.js";
 
 const simulatorHandles = new Map();
@@ -52,40 +50,17 @@ const safeErrorMessage = (error) => String(error?.message ?? "unknown error")
   .replace(/(password|passwd|pwd|token|secret)=([^&\s]+)/gi, "$1=[redacted]");
 
 // Called only by the production simulator after processBall has committed.
-// The generation and persistence work is deliberately detached from the tick.
+// Ball broadcast is synchronous; the durable MongoDB CommentaryJob created in
+// processBall is picked up asynchronously by the commentary worker.
 export const broadcastBallAndQueueCommentary = (
   ball,
   {
     broadcast = broadcastBall,
-    generate = generateAndPersistCommentary,
-    broadcastGenerated = broadcastCommentary,
-    logger = console,
-    scoreboard = null,
+    worker = commentaryWorker,
   } = {},
 ) => {
   broadcast(ball.matchId, ball);
-  if (!shouldGenerateCommentary(ball, scoreboard)) return;
-  Promise.resolve()
-    .then(() => generate(ball, { scoreboard }))
-    .then((saved) => {
-      if (!saved) return;
-      broadcastGenerated(ball.matchId, {
-        cycleId: ball.cycleId,
-        seq: ball.seq,
-        commentary: {
-          text: saved.text,
-          createdAt: new Date(saved.createdAt).toISOString(),
-        },
-      });
-    })
-    .catch((error) => {
-      // Log only allowlisted diagnostic fields; never provider bodies or request content.
-      try {
-        logger.error?.("Commentary background job failed:", getCommentaryFailureDiagnostic(error));
-      } catch {
-        // A logging failure must not create another rejected background promise.
-      }
-    });
+  worker.notify();
 };
 
 export const claimSimulatorLease = async (matchId, token) => {
@@ -198,7 +173,6 @@ export const startMatchSimulator = (matchId = "demo", intervalMs = 2500, options
       // The committed ball is broadcast with persisted seq, cycle, and innings.
       broadcastBallAndQueueCommentary(result.ball, {
         broadcast: (ballMatchId, ball) => broadcastBall(ballMatchId, ball),
-        scoreboard: result.scoreboard,
       });
       if (result.ball.ball === 6 && result.scoreboard.legalBalls % 6 === 0) {
         evaluateCompletedOver({
