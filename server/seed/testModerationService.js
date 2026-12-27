@@ -16,6 +16,7 @@ test("moderation requests one plain-text token and maps exact ALLOW", async () =
   assert.match(request.systemInstruction, /harassment, hate, threats, sexual content, spam, abusive language, dangerous content/);
   assert.match(request.systemInstruction, /exactly one token: ALLOW or REJECT/);
   assert.match(request.systemInstruction, /Do not include explanations, JSON, Markdown/);
+  assert.equal(request.timeoutMs, 12_000);
   assert.match(request.contents, /Great shot!/);
 });
 
@@ -42,6 +43,7 @@ test("moderation sends no structured-output or optional generation configuration
   assert.equal(sdkRequest.model, "configured-test-model");
   assert.deepEqual(Object.keys(sdkRequest).sort(), ["config", "contents", "model"]);
   assert.deepEqual(Object.keys(sdkRequest.config).sort(), ["abortSignal", "httpOptions", "systemInstruction"]);
+  assert.equal(sdkRequest.config.httpOptions.timeout, 12_000);
   assert.equal(Object.hasOwn(sdkRequest.config, "responseMimeType"), false);
   assert.equal(Object.hasOwn(sdkRequest.config, "responseJsonSchema"), false);
   assert.equal(Object.hasOwn(sdkRequest.config, "responseSchema"), false);
