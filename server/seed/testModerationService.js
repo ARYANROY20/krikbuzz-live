@@ -42,6 +42,34 @@ test("Gemini failures, timeout and safety blocks fail closed with a generic erro
   }
 });
 
+test("HTTP 400, 429, authentication and unexpected provider errors stay fail closed", async () => {
+  const errors = [
+    Object.assign(new Error("private provider details"), {
+      status: 400,
+      error: { code: 400, status: "INVALID_ARGUMENT", message: "private schema detail" },
+    }),
+    Object.assign(new Error("private provider details"), {
+      status: 429,
+      error: { code: 429, status: "RESOURCE_EXHAUSTED", message: "private quota detail" },
+    }),
+    Object.assign(new Error("private provider details"), {
+      status: 401,
+      error: { code: 401, status: "UNAUTHENTICATED", message: "private auth detail" },
+    }),
+    { status: "400", message: "unexpected private SDK shape" },
+  ];
+
+  for (const providerError of errors) {
+    await assert.rejects(
+      () => moderateChatMessage("private user message", {
+        generateText: async () => { throw providerError; },
+      }),
+      (error) => error instanceof ModerationUnavailableError
+        && error.message === "Message moderation is temporarily unavailable",
+    );
+  }
+});
+
 test("empty, malformed and invalid structured decisions fail closed", async () => {
   for (const output of [
     "",

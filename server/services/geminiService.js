@@ -10,22 +10,94 @@ const SAFE_CATEGORIES = new Set([
   "blocked_output",
   "empty_output",
 ]);
+const SAFE_PROVIDER_CODES = new Set([
+  "INVALID_ARGUMENT",
+  "UNAUTHENTICATED",
+  "PERMISSION_DENIED",
+  "RESOURCE_EXHAUSTED",
+  "FAILED_PRECONDITION",
+  "SAFETY",
+  "BLOCKED",
+  "PROHIBITED_CONTENT",
+  "INTERNAL",
+  "UNAVAILABLE",
+]);
 
 export class GeminiServiceError extends Error {
-  constructor(category = "provider_failure", status) {
+  constructor(category = "provider_failure", status, diagnostic = {}) {
     super("Gemini service is temporarily unavailable");
     this.name = "GeminiServiceError";
     this.category = category;
     if (Number.isInteger(status) && status >= 100 && status <= 599) this.status = status;
+    if (SAFE_PROVIDER_CODES.has(diagnostic.providerCode)) this.providerCode = diagnostic.providerCode;
+    if (diagnostic.diagnosticCategory) this.diagnosticCategory = diagnostic.diagnosticCategory;
   }
 }
 
-const getSafeDiagnostic = (error) => ({
-  category: SAFE_CATEGORIES.has(error?.category) ? error.category : "provider_failure",
-  ...(Number.isInteger(error?.status) && error.status >= 100 && error.status <= 599
-    ? { status: error.status }
-    : {}),
-});
+const safeHttpStatus = (error) => {
+  try {
+    const status = error?.status ?? error?.statusCode;
+    return Number.isInteger(status) && status >= 100 && status <= 599 ? status : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const safeProviderCode = (error) => {
+  try {
+    const candidates = [error?.error?.status, error?.providerCode, error?.code];
+    return candidates.find((value) => typeof value === "string" && SAFE_PROVIDER_CODES.has(value));
+  } catch {
+    return undefined;
+  }
+};
+
+const isAbortError = (error) => {
+  try {
+    return error?.name === "AbortError";
+  } catch {
+    return false;
+  }
+};
+
+const classifyProviderFailure = (error, status, providerCode) => {
+  if (["SAFETY", "BLOCKED", "PROHIBITED_CONTENT"].includes(providerCode)) return "safety_block";
+  if (status === 401 || status === 403 || ["UNAUTHENTICATED", "PERMISSION_DENIED"].includes(providerCode)) {
+    return "authentication";
+  }
+  if (status === 429 || providerCode === "RESOURCE_EXHAUSTED") return "quota_or_rate_limit";
+  if (providerCode === "INVALID_ARGUMENT" || status === 400) {
+    // Inspect only for a coarse category. Never return or log the provider text.
+    try {
+      const providerMessage = error?.error?.message ?? error?.message;
+      return typeof providerMessage === "string"
+        && /schema|structured.?output|response.?mime.?type/i.test(providerMessage)
+        ? "schema_validation"
+        : "invalid_argument";
+    } catch {
+      return "invalid_argument";
+    }
+  }
+  return "unknown_provider_error";
+};
+
+const getSafeDiagnostic = (error) => {
+  const status = safeHttpStatus(error);
+  const providerCode = SAFE_PROVIDER_CODES.has(error?.providerCode)
+    ? error.providerCode
+    : undefined;
+  return {
+    category: error?.diagnosticCategory
+      ?? (error?.category === "timeout_or_abort" ? "timeout"
+        : error?.category === "blocked_output" ? "safety_block"
+          : error?.category === "missing_configuration" ? "missing_configuration"
+            : SAFE_CATEGORIES.has(error?.category) && error?.category !== "provider_http_failure"
+              ? error.category
+              : classifyProviderFailure(error, status, providerCode)),
+    ...(status !== undefined ? { status } : {}),
+    ...(providerCode ? { providerCode } : {}),
+  };
+};
 
 const getResponseText = (response) => {
   const candidate = response?.candidates?.[0];
@@ -105,11 +177,16 @@ export const createGeminiService = ({
         logFailure(error);
         throw error;
       }
+      const timedOut = controller.signal.aborted || isAbortError(error);
+      const status = safeHttpStatus(error);
+      const providerCode = safeProviderCode(error);
       const normalized = new GeminiServiceError(
-        controller.signal.aborted || error?.name === "AbortError"
-          ? "timeout_or_abort"
-          : Number.isInteger(error?.status) ? "provider_http_failure" : "provider_failure",
-        error?.status,
+        timedOut ? "timeout_or_abort" : status !== undefined ? "provider_http_failure" : "provider_failure",
+        status,
+        {
+          providerCode,
+          diagnosticCategory: timedOut ? "timeout" : classifyProviderFailure(error, status, providerCode),
+        },
       );
       logFailure(normalized);
       throw normalized;

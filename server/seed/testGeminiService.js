@@ -55,8 +55,77 @@ test("provider failures normalize status and never log provider details", async 
       && error.status === 429
       && !/private/.test(error.message),
   );
-  assert.deepEqual(logs, [["Gemini request failed:", { category: "provider_http_failure", status: 429 }]]);
+  assert.deepEqual(logs, [["Gemini request failed:", { category: "quota_or_rate_limit", status: 429 }]]);
   assert.doesNotMatch(JSON.stringify(logs), /private-api-key|provider body|private prompt|private user message/);
+});
+
+test("provider errors log only allowlisted codes and coarse categories", async () => {
+  const cases = [
+    {
+      status: 400,
+      error: { code: 400, status: "INVALID_ARGUMENT", message: "responseJsonSchema invalid PRIVATE PROVIDER DETAIL" },
+      category: "schema_validation",
+      providerCode: "INVALID_ARGUMENT",
+    },
+    {
+      status: 400,
+      error: { status: "INVALID_ARGUMENT", message: "private argument details" },
+      category: "invalid_argument",
+      providerCode: "INVALID_ARGUMENT",
+    },
+    {
+      status: 429,
+      error: { status: "RESOURCE_EXHAUSTED", message: "private quota detail" },
+      category: "quota_or_rate_limit",
+      providerCode: "RESOURCE_EXHAUSTED",
+    },
+    {
+      status: 401,
+      error: { status: "UNAUTHENTICATED", message: "private auth detail" },
+      category: "authentication",
+      providerCode: "UNAUTHENTICATED",
+    },
+    {
+      status: 418,
+      error: { status: "UNRECOGNIZED_PRIVATE_CODE", message: "private provider detail" },
+      category: "unknown_provider_error",
+    },
+  ];
+
+  for (const providerError of cases) {
+    const logs = [];
+    const service = createGeminiService({
+      env: { GEMINI_API_KEY: "private-api-key" },
+      logger: { error: (...values) => logs.push(values) },
+      clientFactory: () => ({ models: { generateContent: async () => { throw providerError; } } }),
+    });
+    await assert.rejects(
+      () => service.generateText({ systemInstruction: "private prompt", contents: "private user message" }),
+      GeminiServiceError,
+    );
+    assert.deepEqual(logs[0], ["Gemini request failed:", {
+      category: providerError.category,
+      ...(Number.isInteger(providerError.status) ? { status: providerError.status } : {}),
+      ...(providerError.providerCode ? { providerCode: providerError.providerCode } : {}),
+    }]);
+    assert.doesNotMatch(JSON.stringify(logs), /private|UNRECOGNIZED/);
+  }
+});
+
+test("unexpected SDK error structures are classified without exposing their values", async () => {
+  const logs = [];
+  const unusualError = { status: "400", message: "PRIVATE DETAILS", error: null };
+  const service = createGeminiService({
+    env: { GEMINI_API_KEY: "private-api-key" },
+    logger: { error: (...values) => logs.push(values) },
+    clientFactory: () => ({ models: { generateContent: async () => { throw unusualError; } } }),
+  });
+  await assert.rejects(
+    () => service.generateText({ systemInstruction: "private prompt", contents: "private user message" }),
+    (error) => error instanceof GeminiServiceError && error.category === "provider_failure",
+  );
+  assert.deepEqual(logs, [["Gemini request failed:", { category: "unknown_provider_error" }]]);
+  assert.doesNotMatch(JSON.stringify(logs), /private/i);
 });
 
 test("timeout aborts the SDK request and is normalized safely", async () => {
@@ -72,7 +141,7 @@ test("timeout aborts the SDK request and is normalized safely", async () => {
     () => service.generateText({ systemInstruction: "private prompt", contents: "private user data", timeoutMs: 5 }),
     (error) => error instanceof GeminiServiceError && error.category === "timeout_or_abort",
   );
-  assert.deepEqual(logs, [["Gemini request failed:", { category: "timeout_or_abort" }]]);
+  assert.deepEqual(logs, [["Gemini request failed:", { category: "timeout" }]]);
 });
 
 test("empty or blocked model output is normalized", async () => {
