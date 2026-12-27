@@ -22,6 +22,25 @@ const SAFE_PROVIDER_CODES = new Set([
   "INTERNAL",
   "UNAVAILABLE",
 ]);
+const SAFE_PROVIDER_FIELDS = new Set([
+  "model",
+  "contents",
+  "contents[0].parts[0].text",
+  "systemInstruction",
+  "generationConfig",
+  "generationConfig.systemInstruction",
+  "generationConfig.responseMimeType",
+  "generationConfig.responseJsonSchema",
+  "generationConfig.responseSchema",
+  "generation_config",
+  "generation_config.system_instruction",
+  "generation_config.response_mime_type",
+  "generation_config.response_json_schema",
+  "generation_config.response_schema",
+  "safetySettings",
+  "safety_settings",
+  "tools",
+]);
 
 export class GeminiServiceError extends Error {
   constructor(category = "provider_failure", status, diagnostic = {}) {
@@ -31,6 +50,8 @@ export class GeminiServiceError extends Error {
     if (Number.isInteger(status) && status >= 100 && status <= 599) this.status = status;
     if (SAFE_PROVIDER_CODES.has(diagnostic.providerCode)) this.providerCode = diagnostic.providerCode;
     if (diagnostic.diagnosticCategory) this.diagnosticCategory = diagnostic.diagnosticCategory;
+    if (diagnostic.providerReason) this.providerReason = diagnostic.providerReason;
+    if (SAFE_PROVIDER_FIELDS.has(diagnostic.providerField)) this.providerField = diagnostic.providerField;
   }
 }
 
@@ -43,10 +64,50 @@ const safeHttpStatus = (error) => {
   }
 };
 
-const safeProviderCode = (error) => {
+const getProviderErrorBody = (error) => {
   try {
-    const candidates = [error?.error?.status, error?.providerCode, error?.code];
+    if (error?.error && typeof error.error === "object") return error.error;
+    if (typeof error?.message !== "string") return undefined;
+    const parsed = JSON.parse(error.message);
+    return parsed?.error && typeof parsed.error === "object" ? parsed.error : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const safeProviderCode = (error, providerError = getProviderErrorBody(error)) => {
+  try {
+    const candidates = [providerError?.status, error?.providerCode, error?.code];
     return candidates.find((value) => typeof value === "string" && SAFE_PROVIDER_CODES.has(value));
+  } catch {
+    return undefined;
+  }
+};
+
+const safeProviderReason = (providerError) => {
+  try {
+    if (!Array.isArray(providerError?.details)) return undefined;
+    for (const detail of providerError.details) {
+      const reason = detail?.reason ?? detail?.metadata?.reason;
+      if (typeof reason === "string" && /^[A-Z][A-Z0-9_]{1,63}$/.test(reason)) return reason;
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const safeProviderField = (providerError) => {
+  try {
+    if (!Array.isArray(providerError?.details)) return undefined;
+    for (const detail of providerError.details) {
+      const violations = detail?.fieldViolations;
+      if (!Array.isArray(violations)) continue;
+      for (const violation of violations) {
+        if (SAFE_PROVIDER_FIELDS.has(violation?.field)) return violation.field;
+      }
+    }
+    return undefined;
   } catch {
     return undefined;
   }
@@ -96,6 +157,8 @@ const getSafeDiagnostic = (error) => {
               : classifyProviderFailure(error, status, providerCode)),
     ...(status !== undefined ? { status } : {}),
     ...(providerCode ? { providerCode } : {}),
+    ...(typeof error?.providerReason === "string" ? { providerReason: error.providerReason } : {}),
+    ...(SAFE_PROVIDER_FIELDS.has(error?.providerField) ? { providerField: error.providerField } : {}),
   };
 };
 
@@ -179,12 +242,15 @@ export const createGeminiService = ({
       }
       const timedOut = controller.signal.aborted || isAbortError(error);
       const status = safeHttpStatus(error);
-      const providerCode = safeProviderCode(error);
+      const providerError = getProviderErrorBody(error);
+      const providerCode = safeProviderCode(error, providerError);
       const normalized = new GeminiServiceError(
         timedOut ? "timeout_or_abort" : status !== undefined ? "provider_http_failure" : "provider_failure",
         status,
         {
           providerCode,
+          providerReason: safeProviderReason(providerError),
+          providerField: safeProviderField(providerError),
           diagnosticCategory: timedOut ? "timeout" : classifyProviderFailure(error, status, providerCode),
         },
       );

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { ApiError } from "@google/genai";
 import { createGeminiService, GeminiServiceError } from "../services/geminiService.js";
 
 const response = (text) => ({
@@ -110,6 +111,50 @@ test("provider errors log only allowlisted codes and coarse categories", async (
     }]);
     assert.doesNotMatch(JSON.stringify(logs), /private|UNRECOGNIZED/);
   }
+});
+
+test("SDK serialized error bodies yield only safe provider reason and field identifiers", async () => {
+  const logs = [];
+  const providerError = new ApiError({ message: JSON.stringify({
+    error: {
+      code: 400,
+      status: "INVALID_ARGUMENT",
+      message: "PRIVATE PROVIDER BODY WITH USER CONTENT",
+      details: [
+        {
+          "@type": "type.googleapis.com/google.rpc.BadRequest",
+          fieldViolations: [{
+            field: "generationConfig.responseJsonSchema",
+            description: "PRIVATE DESCRIPTION THAT MUST NOT BE LOGGED",
+          }],
+        },
+        {
+          "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+          reason: "FIELD_VIOLATION",
+          domain: "private-domain.example",
+          metadata: { private: "DO NOT LOG" },
+        },
+      ],
+    },
+  }), status: 400 });
+  const service = createGeminiService({
+    env: { GEMINI_API_KEY: "private-api-key" },
+    logger: { error: (...values) => logs.push(values) },
+    clientFactory: () => ({ models: { generateContent: async () => { throw providerError; } } }),
+  });
+
+  await assert.rejects(
+    () => service.generateText({ systemInstruction: "private prompt", contents: "private user message" }),
+    GeminiServiceError,
+  );
+  assert.deepEqual(logs, [["Gemini request failed:", {
+    category: "schema_validation",
+    status: 400,
+    providerCode: "INVALID_ARGUMENT",
+    providerReason: "FIELD_VIOLATION",
+    providerField: "generationConfig.responseJsonSchema",
+  }]]);
+  assert.doesNotMatch(JSON.stringify(logs), /PRIVATE|private|DO NOT LOG|description/);
 });
 
 test("unexpected SDK error structures are classified without exposing their values", async () => {
