@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import Chat from "../models/Chat.js";
 import Match from "../models/Match.js";
 import MatchCycle from "../models/MatchCycle.js";
@@ -97,6 +98,20 @@ export const createPostChatMessage = ({
       : 1;
 
     const rate = limiter.consume(userId);
+    // TEMPORARY: remove this diagnostic block after production verification.
+    try {
+      const userHash = createHash("sha256").update(String(userId)).digest("hex").slice(0, 12);
+      const attempts = limiter.getAttemptCount?.(userId);
+      console.info("Temporary chat rate-limit diagnostic", {
+        userHash,
+        attempts: Number.isInteger(attempts) ? attempts : null,
+        decision: rate.allowed ? "allowed" : "rate_limited",
+        pid: process.pid,
+        uptime: process.uptime(),
+      });
+    } catch {
+      // Diagnostics must never affect a rate-limit decision.
+    }
     if (!rate.allowed) {
       const retryAfterSeconds = Math.max(1, Math.ceil(rate.retryAfterMs / 1000));
       res.set?.("Retry-After", String(retryAfterSeconds));
