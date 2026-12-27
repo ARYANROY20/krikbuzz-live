@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { broadcastBallAndQueueCommentary } from "../services/matchSimulator.js";
+import { CommentaryUnavailableError } from "../services/commentaryService.js";
 
 const ball = { matchId: "demo", cycleId: 3, seq: 123, totalRuns: 4 };
 
@@ -27,14 +28,21 @@ test("simulator helper broadcasts before starting detached commentary work", asy
   });
 });
 
-test("commentary failure is caught and does not escape the simulator tick", async () => {
+test("commentary failure is logged with safe diagnostic fields and does not escape the simulator tick", async () => {
   const errors = [];
   assert.doesNotThrow(() => broadcastBallAndQueueCommentary(ball, {
     broadcast: () => {},
-    generate: async () => { throw new Error("private provider details"); },
+    generate: async () => {
+      const error = new CommentaryUnavailableError("provider_http_failure", { status: 401, requestId: "req_test-123" });
+      error.message = "private token=do-not-log";
+      throw error;
+    },
     broadcastGenerated: () => assert.fail("failed generation was broadcast"),
     logger: { error: (...args) => errors.push(args) },
   }));
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(errors, [["Commentary background job failed:", "Error"]]);
+  assert.deepEqual(errors, [["Commentary background job failed:", {
+    category: "provider_http_failure", status: 401, requestId: "req_test-123",
+  }]]);
+  assert.doesNotMatch(JSON.stringify(errors), /do-not-log|private/);
 });

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import Commentary from "../models/Commentary.js";
 import {
   CommentaryUnavailableError,
+  getCommentaryFailureDiagnostic,
   generateAndPersistCommentary,
   generateBallCommentary,
 } from "../services/commentaryService.js";
@@ -33,11 +34,24 @@ test("generation uses the Responses API and validates concise grounded text", as
 test("missing key and provider failures reject safely", async () => {
   await assert.rejects(
     () => generateBallCommentary(ball, { apiKey: "", fetchImpl: async () => assert.fail("fetch called") }),
-    CommentaryUnavailableError,
+    (error) => error instanceof CommentaryUnavailableError && error.category === "missing_configuration",
   );
+  const providerFailure = await generateBallCommentary(ball, {
+    apiKey: "test-only-key",
+    fetchImpl: async () => ({
+      ...response({}, false),
+      status: 429,
+      headers: { get: (name) => name === "x-request-id" ? "req_test-123" : null },
+    }),
+  }).catch((error) => error);
+  assert.ok(providerFailure instanceof CommentaryUnavailableError);
+  assert.equal(providerFailure.message, "Commentary generation is temporarily unavailable");
+  assert.deepEqual(getCommentaryFailureDiagnostic(providerFailure), {
+    category: "provider_http_failure", status: 429, requestId: "req_test-123",
+  });
   await assert.rejects(
     () => generateBallCommentary(ball, { apiKey: "test-only-key", fetchImpl: async () => response({}, false) }),
-    CommentaryUnavailableError,
+    (error) => error instanceof CommentaryUnavailableError && error.category === "provider_http_failure",
   );
 });
 
@@ -47,8 +61,24 @@ test("request timeout aborts and rejects safely", async () => {
   });
   await assert.rejects(
     () => generateBallCommentary(ball, { apiKey: "test-only-key", fetchImpl, timeoutMs: 5 }),
-    CommentaryUnavailableError,
+    (error) => error instanceof CommentaryUnavailableError && error.category === "timeout_or_abort",
   );
+});
+
+test("network and JSON failures receive distinct safe categories", async () => {
+  const networkError = await generateBallCommentary(ball, {
+    apiKey: "test-only-key",
+    fetchImpl: async () => { throw new Error("private token=do-not-log"); },
+  }).catch((error) => error);
+  assert.ok(networkError instanceof CommentaryUnavailableError);
+  assert.equal(networkError.category, "network_failure");
+
+  const jsonError = await generateBallCommentary(ball, {
+    apiKey: "test-only-key",
+    fetchImpl: async () => ({ ok: true, json: async () => { throw new Error("private response body"); } }),
+  }).catch((error) => error);
+  assert.ok(jsonError instanceof CommentaryUnavailableError);
+  assert.equal(jsonError.category, "json_failure");
 });
 
 test("malformed, empty, multiline, and overlong responses are rejected", async () => {
@@ -58,6 +88,27 @@ test("malformed, empty, multiline, and overlong responses are rejected", async (
       CommentaryUnavailableError,
     );
   }
+  const invalid = await generateBallCommentary(ball, {
+    apiKey: "test-only-key",
+    fetchImpl: async () => response({}),
+  }).catch((error) => error);
+  assert.ok(invalid instanceof CommentaryUnavailableError);
+  assert.equal(invalid.category, "invalid_model_output");
+});
+
+test("diagnostic metadata is allowlisted and provider request IDs are sanitized", () => {
+  assert.deepEqual(getCommentaryFailureDiagnostic({
+    category: "provider_http_failure",
+    status: 600,
+    requestId: "req_test-123\nAuthorization: Bearer secret",
+    message: "private token=secret",
+  }), { category: "provider_http_failure" });
+  assert.deepEqual(getCommentaryFailureDiagnostic({
+    category: "timeout_or_abort",
+    status: 504,
+    requestId: "req_valid_123",
+    message: "private prompt and secret",
+  }), { category: "timeout_or_abort", status: 504, requestId: "req_valid_123" });
 });
 
 test("commentary persistence is unique and skips existing and raced duplicate records", async () => {

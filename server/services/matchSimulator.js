@@ -10,7 +10,7 @@ import {
   broadcastMatchComplete,
 } from "./websocket.js";
 import { evaluateCompletedOver } from "./predictionService.js";
-import { generateAndPersistCommentary } from "./commentaryService.js";
+import { generateAndPersistCommentary, getCommentaryFailureDiagnostic } from "./commentaryService.js";
 
 const simulatorHandles = new Map();
 
@@ -73,9 +73,9 @@ export const broadcastBallAndQueueCommentary = (
       });
     })
     .catch((error) => {
-      // Provider and persistence details are intentionally excluded from logs.
+      // Log only allowlisted diagnostic fields; never provider bodies or request content.
       try {
-        logger.error?.("Commentary background job failed:", error?.name ?? "Error");
+        logger.error?.("Commentary background job failed:", getCommentaryFailureDiagnostic(error));
       } catch {
         // A logging failure must not create another rejected background promise.
       }
