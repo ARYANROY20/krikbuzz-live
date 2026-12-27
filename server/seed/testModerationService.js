@@ -6,41 +6,45 @@ import {
   ModerationUnavailableError,
 } from "../services/moderationService.js";
 
-test("moderation asks Gemini for strict structured decisions and maps allow", async () => {
+test("moderation requests one plain-text token and maps exact ALLOW", async () => {
   let request;
   const result = await moderateChatMessage("Great shot!", {
-    generateText: async (value) => { request = value; return '{"decision":"allow"}'; },
+    generateText: async (value) => { request = value; return "ALLOW"; },
   });
   assert.deepEqual(result, { flagged: false });
-  assert.equal(request.responseMimeType, "application/json");
-  assert.equal(Object.hasOwn(request, "responseJsonSchema"), false);
+  assert.deepEqual(Object.keys(request).sort(), ["contents", "systemInstruction", "timeoutMs"]);
   assert.match(request.systemInstruction, /harassment, hate, threats, sexual content, spam, abusive language, dangerous content/);
+  assert.match(request.systemInstruction, /exactly one token: ALLOW or REJECT/);
+  assert.match(request.systemInstruction, /Do not include explanations, JSON, Markdown/);
   assert.match(request.contents, /Great shot!/);
 });
 
-test("structured reject maps to the existing flagged contract", async () => {
+test("exact REJECT maps to the existing flagged contract", async () => {
   const result = await moderateChatMessage("I will hurt you", {
-    generateText: async () => '{"decision":"reject"}',
+    generateText: async () => "REJECT",
   });
   assert.deepEqual(result, { flagged: true });
 });
 
-test("moderation sends JSON MIME configuration through the SDK without a response schema", async () => {
+test("moderation sends no structured-output or optional generation configuration to the SDK", async () => {
   let sdkRequest;
   const gemini = createGeminiService({
     env: { GEMINI_API_KEY: "test-only-key", GEMINI_MODEL: "configured-test-model" },
     logger: { error: () => assert.fail("unexpected provider error") },
     clientFactory: () => ({ models: { generateContent: async (request) => {
       sdkRequest = request;
-      return { candidates: [{ content: { parts: [{ text: '{"decision":"allow"}' }] }, finishReason: "STOP" }] };
+      return { candidates: [{ content: { parts: [{ text: "ALLOW" }] }, finishReason: "STOP" }] };
     } } }),
   });
 
   const result = await moderateChatMessage("safe cricket chat", { generateText: gemini.generateText });
   assert.deepEqual(result, { flagged: false });
   assert.equal(sdkRequest.model, "configured-test-model");
-  assert.equal(sdkRequest.config.responseMimeType, "application/json");
+  assert.deepEqual(Object.keys(sdkRequest).sort(), ["config", "contents", "model"]);
+  assert.deepEqual(Object.keys(sdkRequest.config).sort(), ["abortSignal", "httpOptions", "systemInstruction"]);
+  assert.equal(Object.hasOwn(sdkRequest.config, "responseMimeType"), false);
   assert.equal(Object.hasOwn(sdkRequest.config, "responseJsonSchema"), false);
+  assert.equal(Object.hasOwn(sdkRequest.config, "responseSchema"), false);
 });
 
 test("Gemini failures, timeout and safety blocks fail closed with a generic error", async () => {
@@ -83,14 +87,31 @@ test("HTTP 400, 429, authentication and unexpected provider errors stay fail clo
   }
 });
 
-test("empty, malformed and invalid structured decisions fail closed", async () => {
+test("only exact plain-text decisions pass; malformed, extra, or formatted output fails closed", async () => {
+  for (const [output, expected] of [
+    ["ALLOW", { flagged: false }],
+    ["REJECT", { flagged: true }],
+    ["  allow  ", { flagged: false }],
+    ["\nreject\t", { flagged: true }],
+  ]) {
+    assert.deepEqual(
+      await moderateChatMessage("message", { generateText: async () => output }),
+      expected,
+    );
+  }
+
   for (const output of [
     "",
-    "not json",
-    "{}",
-    '{"decision":"maybe"}',
-    '{"decision":"allow","extra":true}',
-    "null",
+    "   \n\t",
+    "not a decision",
+    "MAYBE",
+    "ALLOW and REJECT",
+    "ALLOW. Message is safe.",
+    "**ALLOW**",
+    "`REJECT`",
+    '{"decision":"ALLOW"}',
+    "ALLOW\nadditional text",
+    null,
   ]) {
     await assert.rejects(
       () => moderateChatMessage("private user message", { generateText: async () => output }),
