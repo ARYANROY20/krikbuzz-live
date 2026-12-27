@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { GeminiServiceError } from "../services/geminiService.js";
+import { createGeminiService, GeminiServiceError } from "../services/geminiService.js";
 import {
   moderateChatMessage,
   ModerationUnavailableError,
@@ -13,12 +13,7 @@ test("moderation asks Gemini for strict structured decisions and maps allow", as
   });
   assert.deepEqual(result, { flagged: false });
   assert.equal(request.responseMimeType, "application/json");
-  assert.deepEqual(request.responseJsonSchema, {
-    type: "object",
-    properties: { decision: { type: "string", enum: ["allow", "reject"] } },
-    required: ["decision"],
-    additionalProperties: false,
-  });
+  assert.equal(Object.hasOwn(request, "responseJsonSchema"), false);
   assert.match(request.systemInstruction, /harassment, hate, threats, sexual content, spam, abusive language, dangerous content/);
   assert.match(request.contents, /Great shot!/);
 });
@@ -28,6 +23,24 @@ test("structured reject maps to the existing flagged contract", async () => {
     generateText: async () => '{"decision":"reject"}',
   });
   assert.deepEqual(result, { flagged: true });
+});
+
+test("moderation sends JSON MIME configuration through the SDK without a response schema", async () => {
+  let sdkRequest;
+  const gemini = createGeminiService({
+    env: { GEMINI_API_KEY: "test-only-key", GEMINI_MODEL: "configured-test-model" },
+    logger: { error: () => assert.fail("unexpected provider error") },
+    clientFactory: () => ({ models: { generateContent: async (request) => {
+      sdkRequest = request;
+      return { candidates: [{ content: { parts: [{ text: '{"decision":"allow"}' }] }, finishReason: "STOP" }] };
+    } } }),
+  });
+
+  const result = await moderateChatMessage("safe cricket chat", { generateText: gemini.generateText });
+  assert.deepEqual(result, { flagged: false });
+  assert.equal(sdkRequest.model, "configured-test-model");
+  assert.equal(sdkRequest.config.responseMimeType, "application/json");
+  assert.equal(Object.hasOwn(sdkRequest.config, "responseJsonSchema"), false);
 });
 
 test("Gemini failures, timeout and safety blocks fail closed with a generic error", async () => {
