@@ -9,6 +9,7 @@
     "dev": "node --watch server.js",
     "test:integration": "node seed/testMongoIntegration.js",
     "test:chat": "node --test seed/testChatHistory.js seed/testChatSubmission.js seed/testChatWebSocket.js seed/testModerationService.js",
+    "test:auth": "node --test seed/testAuth.js",
     "test:commentary": "node --test seed/testCommentaryService.js seed/testCommentaryHistory.js seed/testCommentarySimulator.js",
     "test:ask": "node --test seed/testAskMatch.js",
     "test:gemini": "node --test seed/testGeminiService.js",

@@ -17,6 +17,7 @@ import {
 import { mergeCommentaryEntries } from "./lib/commentary.js";
 import { appendBallEvents, buildMatchView, emptyBallState, getFeedConnectionLabel, getMatchStatusLabel, loadLiveMatch, replayMissedBalls, selectMatchId } from "./lib/liveMatch.js";
 import { createPredictionSubmitter, getLeaderboardState, getPredictionAccess, getPredictionContext, readLeaderboard } from "./lib/predictions.js";
+import { readSession, writeSession } from "./lib/session.js";
 const PREFERRED_DEMO_MATCH_ID = "demo";
 const icons = {
   pitch: "M8 3h8v18H8zM6 7h12M6 17h12",
@@ -675,7 +676,13 @@ function App() {
   const matchView = useMemo(() => buildMatchView(selectedMatch, liveState.balls), [selectedMatch, liveState.balls]);
   const liveLoading = Boolean(selectedMatchId) && (liveState.matchId !== selectedMatchId || liveState.loading);
   const liveConnection = matchesLoading ? "connecting" : !selectedMatchId ? "disconnected" : liveState.matchId === selectedMatchId ? liveState.connection : "connecting";
-  const [chatSession, setChatSession] = useState(null);
+  const [chatSession, setChatSession] = useState(() => readSession());
+  useEffect(() => { writeSession(chatSession); }, [chatSession]);
+  useEffect(() => {
+    const expireSession = () => setChatSession(null);
+    window.addEventListener("krikbuzz:session-expired", expireSession);
+    return () => window.removeEventListener("krikbuzz:session-expired", expireSession);
+  }, []);
   const [leaderboardRefreshVersion, setLeaderboardRefreshVersion] = useState(0);
   const [modal, setModal] = useState("matches");
   const dialog = useRef(null);

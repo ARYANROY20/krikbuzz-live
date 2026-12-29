@@ -35,6 +35,9 @@ export const requestJson = async (path, {
     const error = new Error(payload.message || "Request failed");
     error.status = response.status;
     error.retryAfterSeconds = payload.retryAfterSeconds;
+    if (token && response.status === 401 && typeof window !== "undefined") {
+      window.dispatchEvent(new Event("krikbuzz:session-expired"));
+    }
     throw error;
   }
   return payload;
