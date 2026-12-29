@@ -1,67 +1,55 @@
-
-import dotenv from "dotenv";
+import assert from "node:assert/strict";
 import mongoose from "mongoose";
-
-import connectDB from "../config/db.js";
 import Match from "../models/Match.js";
 import Ball from "../models/Ball.js";
+import { buildInitialInnings } from "../services/matchHelpers.js";
 import { processBall } from "../services/ballEngine.js";
 
-dotenv.config();
+const testUri = process.env.TEST_MONGODB_URI;
+if (!testUri) throw new Error("TEST_MONGODB_URI must point to a dedicated test database");
+const databaseName = new URL(testUri).pathname.replace(/^\//, "");
+if (!/test/i.test(databaseName) || /prod/i.test(databaseName)) {
+  throw new Error("Refusing ball-engine test: TEST_MONGODB_URI must name a separate test database");
+}
 
-const testBallEngine = async () => {
-  try {
-    await connectDB();
+const matchId = `ball-engine-test-${Date.now()}-${process.pid}`;
+let connected = false;
+try {
+  await mongoose.connect(testUri, { serverSelectionTimeoutMS: 10_000 });
+  connected = true;
+  await Match.create({
+    matchId,
+    format: "T20",
+    maxOvers: 2,
+    teamA: { name: "Engine Alpha", shortName: "EA" },
+    teamB: { name: "Engine Beta", shortName: "EB" },
+    status: "live",
+    currentInnings: 1,
+    innings: buildInitialInnings({ format: "T20", teamAName: "Engine Alpha", teamBName: "Engine Beta" }),
+  });
 
-    // Reset the demo match for a clean test.
-    await Ball.deleteMany({ matchId: "demo" });
+  const deliveries = [
+    { batter: "A batter", bowler: "B bowler", runs: 1 },
+    { batter: "B batter", bowler: "B bowler", runs: 0 },
+    { batter: "A batter", bowler: "B bowler", extras: 1, extraType: "wide" },
+    { batter: "A batter", bowler: "B bowler", extras: 1, extraType: "no-ball" },
+    { batter: "A batter", bowler: "B bowler", runs: 4 },
+    { batter: "B batter", bowler: "B bowler", runs: 2 },
+    { batter: "B batter", bowler: "B bowler", extras: 1, extraType: "bye" },
+    { batter: "B batter", bowler: "B bowler", runs: 1 },
+  ];
 
-    await Match.updateOne(
-      { matchId: "demo" },
-      {
-        $set: {
-          runs: 0,
-          wickets: 0,
-          legalBalls: 0,
-          lastSeq: 0,
-          status: "live",
-        },
-      }
-    );
-
-    const deliveries = [
-      { batter: "Rohit Sharma", bowler: "Mitchell Starc", runs: 1 },
-      { batter: "Virat Kohli", bowler: "Mitchell Starc", runs: 0 },
-      { batter: "Rohit Sharma", bowler: "Mitchell Starc", extras: 1, extraType: "wide" },
-      { batter: "Rohit Sharma", bowler: "Mitchell Starc", extras: 1, extraType: "no-ball" },
-      { batter: "Rohit Sharma", bowler: "Mitchell Starc", runs: 4 },
-      { batter: "Virat Kohli", bowler: "Mitchell Starc", runs: 2 },
-      { batter: "Virat Kohli", bowler: "Mitchell Starc", extras: 1, extraType: "bye" },
-      { batter: "Virat Kohli", bowler: "Mitchell Starc", runs: 1 },
-    ];
-
-    for (const delivery of deliveries) {
-      const result = await processBall("demo", delivery);
-
-      console.log(
-        `Seq ${result.ball.seq} | ${result.ball.extraType || "normal"} | Score: ${result.scoreboard.runs}/${result.scoreboard.wickets} | Overs: ${result.scoreboard.overs}`
-      );
-    }
-
-    const finalMatch = await Match.findOne({ matchId: "demo" });
-
-    console.log("\nFinal scoreboard:");
-    console.log({
-      runs: finalMatch.runs,
-      wickets: finalMatch.wickets,
-      legalBalls: finalMatch.legalBalls,
-      lastSeq: finalMatch.lastSeq,
-    });
-  } catch (error) {
-    console.error("Ball engine test failed:", error);
-  } finally {
-    await mongoose.connection.close();
+  for (const delivery of deliveries) {
+    const result = await processBall(matchId, delivery);
+    console.log(`Seq ${result.ball.seq} | ${result.ball.extraType || "normal"} | Score: ${result.scoreboard.runs}/${result.scoreboard.wickets} | Overs: ${result.scoreboard.overs}`);
   }
-};
 
-testBallEngine();
+  const persisted = await Ball.find({ matchId }).sort({ seq: 1 }).lean();
+  assert.deepEqual(persisted.map((ball) => ball.seq), deliveries.map((_, index) => index + 1));
+  console.log(`PASS ball engine persisted ${persisted.length} deliveries with continuous sequence`);
+} finally {
+  if (connected) {
+    await Promise.all([Match.deleteOne({ matchId }), Ball.deleteMany({ matchId })]);
+    await mongoose.disconnect();
+  }
+}
