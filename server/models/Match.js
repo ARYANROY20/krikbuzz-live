@@ -70,6 +70,9 @@ const inningsSchema = new mongoose.Schema(
       enum: ["all_out", "overs_completed", "target_achieved", "declared", null],
       default: null,
     },
+    summaryStatus: { type: String, enum: ["none", "generating", "completed"], default: "none" },
+    summaryHighlights: { type: [String], default: [] },
+    summaryClaimedAt: { type: Date, default: null },
   },
   { _id: false },
 );

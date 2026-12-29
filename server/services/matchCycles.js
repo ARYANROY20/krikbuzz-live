@@ -25,9 +25,9 @@ export const startNextMatchCycle = async (matchId) => {
       await MatchCycle.create([{
         cycleId: match.cycleId ?? 1,
         matchId,
-        status: match.status,
+        status: "completed",
         winner: match.winner ?? null,
-        result: match.result ?? null,
+        result: match.result ?? (match.status === "completed" ? null : "Cycle restarted after demo state recovery"),
         innings: match.innings.map((innings) => innings.toObject?.() ?? innings),
         startedAt: match.cycleStartedAt ?? match.createdAt,
         completedAt: new Date(),

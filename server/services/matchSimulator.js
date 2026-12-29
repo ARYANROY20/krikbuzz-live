@@ -11,6 +11,7 @@ import {
   broadcastMatchComplete,
 } from "./websocket.js";
 import { evaluateCompletedOver, recoverPendingPredictionSettlements } from "./predictionService.js";
+import { recoverPendingInningsSummaries } from "./inningsSummaryService.js";
 import {
   commentaryWorker,
 } from "./commentaryService.js";
@@ -205,6 +206,7 @@ export const startMatchSimulator = (matchId = "demo", intervalMs = 2000, options
       const activeInnings = getCurrentInningsDoc(match);
       if (!activeInnings) throw new Error("Active innings is unavailable");
       await recoverPendingPredictionSettlements(matchId);
+      void recoverPendingInningsSummaries(matchId).catch((error) => log.error?.("Innings summary recovery error:", safeErrorMessage(error)));
       const over = Math.floor(activeInnings.legalBalls / 6);
       const balls = await Ball.find({ matchId, cycleId: match.cycleId ?? 1, innings: match.currentInnings }).sort({ seq: 1 }).lean();
       const players = deriveSimulatorPlayers({ battingTeam: activeInnings.battingTeam, bowlingTeam: activeInnings.bowlingTeam, over, balls });
@@ -231,6 +233,9 @@ export const startMatchSimulator = (matchId = "demo", intervalMs = 2000, options
           over: result.ball.over,
           allowPartial: true,
         }).catch((error) => log.error?.("Prediction settlement error:", safeErrorMessage(error)));
+      }
+      if (result.inningsCompleted) {
+        void recoverPendingInningsSummaries(matchId).catch((error) => log.error?.("Innings summary generation error:", safeErrorMessage(error)));
       }
       if (result.inningsTransition) broadcastInningsTransition(matchId, result.inningsTransition);
       if (result.matchCompleted) {

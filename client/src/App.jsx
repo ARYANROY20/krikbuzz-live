@@ -17,7 +17,7 @@ import {
 import { mergeCommentaryEntries } from "./lib/commentary.js";
 import { appendBallEvents, buildMatchView, emptyBallState, getFeedConnectionLabel, getMatchStatusLabel, loadLiveMatch, replayMissedBalls, selectMatchId } from "./lib/liveMatch.js";
 import { createPredictionSubmitter, getLeaderboardState, getPredictionAccess, getPredictionContext, readLeaderboard } from "./lib/predictions.js";
-import { readSession, writeSession } from "./lib/session.js";
+import { getUserInitials, readSession, writeSession } from "./lib/session.js";
 const PREFERRED_DEMO_MATCH_ID = "demo";
 const icons = {
   pitch: "M8 3h8v18H8zM6 7h12M6 17h12",
@@ -467,6 +467,7 @@ function Scorecard({ matchView, loading, error }) {
     <p className="mt-3 text-muted">{innings.extras ? <>Extras: {innings.extras.total} (Wd {innings.extras.wide}, Nb {innings.extras.noBall}, B {innings.extras.bye}, Lb {innings.extras.legBye})</> : "Extras: not available from ball history"} · Total: {innings.runs}/{innings.wickets} ({innings.overs} ov)</p>
     <h3 className={`${caps} mt-5 text-muted`}>{innings.bowlingTeam} Bowling</h3>
     {innings.bowlers.length ? <ScoreTable heads={["Bowler", "O", "M", "R", "W", "Econ"]} rows={innings.bowlers.map((bowler) => [bowler.name, bowler.overs, bowler.maidens, bowler.runs, bowler.wickets, bowler.economy.toFixed(2)])} /> : <p className="py-4 text-muted" role="status">No bowling figures recorded for this innings.</p>}
+    {innings.summaryStatus === "completed" && Array.isArray(innings.summaryHighlights) && <section className="mt-5 border-t border-line pt-4" aria-label={`Innings ${innings.inningsNumber} summary`}><h3 className={`${caps} text-muted`}>Innings highlights</h3><ol className="mt-2 list-inside list-decimal space-y-1.5 text-sm">{innings.summaryHighlights.slice(0, 3).map((highlight, index) => <li key={`${innings.inningsNumber}:${index}`}>{highlight}</li>)}</ol></section>}
   </section>)}</div>;
 }
 function Stats({ matchView }) {
@@ -882,9 +883,9 @@ function App() {
         </nav>
         <div className="col-start-2 row-start-1 flex items-center justify-end gap-1.5 justify-self-end lg:col-start-3">
         <details className="relative" onToggle={(e) => { if (e.currentTarget.open) setMenuOpen(false); }}>
-          <summary aria-label="Profile and demo settings" className="flex min-h-11 min-w-11 cursor-pointer list-none items-center justify-end gap-1 sm:gap-1.5"><span className="grid size-8 place-items-center rounded-full border border-line bg-raised text-xs font-bold">JD</span><Icon name="down" size={14} className="text-muted" /></summary>
+          <summary aria-label="Profile and demo settings" className="flex min-h-11 min-w-11 cursor-pointer list-none items-center justify-end gap-1 sm:gap-1.5"><span className="grid size-8 place-items-center rounded-full border border-line bg-raised text-xs font-bold">{getUserInitials(chatSession?.user?.name)}</span><Icon name="down" size={14} className="text-muted" /></summary>
           <div className={`${card} absolute right-0 z-20 w-56 max-w-[calc(100vw-2rem)] p-3 shadow-xl`}>
-            <strong>Jamie D.</strong><p className="mt-1 text-muted">Match centre demo</p>
+            <strong>{chatSession?.user?.name ?? "Guest"}</strong><p className="mt-1 text-muted">Match centre demo</p>
           <button className="mt-2 min-h-11 w-full border-t border-line text-left hover:text-lime" onClick={(e) => {
     open("chat");
     e.currentTarget.closest("details")?.removeAttribute("open");
