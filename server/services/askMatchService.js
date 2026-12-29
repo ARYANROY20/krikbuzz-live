@@ -259,6 +259,15 @@ export const generateMatchAnswer = async (
     if (!normalizedAnswer || normalizedAnswer.length > 1_200 || /[\r\n]/.test(normalizedAnswer)) {
       throw new AskMatchUnavailableError();
     }
+    const supportedNumbers = new Set(
+      [...JSON.stringify(context).matchAll(/-?\d[\d,]*(?:\.\d+)?/g)]
+        .map(([value]) => value.replaceAll(",", "")),
+    );
+    const answerNumbers = [...normalizedAnswer.matchAll(/-?\d[\d,]*(?:\.\d+)?/g)]
+      .map(([value]) => value.replaceAll(",", ""));
+    if (answerNumbers.some((value) => !supportedNumbers.has(value))) {
+      return "The stored match data does not support that answer.";
+    }
     return normalizedAnswer;
   } catch {
     throw new AskMatchUnavailableError();

@@ -37,6 +37,13 @@ test("supported question sends structured persisted context and returns provider
   assert.deepEqual(sent, { question: "Who scored the most runs in this innings?", suppliedContext: context });
 });
 
+test("Ask the Match refuses answers containing numbers absent from supplied data", async () => {
+  const answer = await generateMatchAnswer("How many runs?", { innings: [{ runs: 17, battingFigures: [] }] }, {
+    generateText: async () => "The innings total is 18 runs.",
+  });
+  assert.equal(answer, "The stored match data does not support that answer.");
+});
+
 test("insufficient data can return an explicit abstention", async () => {
   const handler = createAskMatchController({
     answer: async () => "The stored match data does not contain the requested partnership names.",
