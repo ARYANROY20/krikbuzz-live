@@ -12,6 +12,7 @@
     "test:auth": "node --test seed/testAuth.js",
     "test:summary": "node --test seed/testInningsSummary.js",
     "test:contract-e2e": "node seed/testContractE2E.js",
+    "test:ball-cycle-history": "node --test seed/testBallCycleHistory.js",
     "test:commentary": "node --test seed/testCommentaryService.js seed/testCommentaryHistory.js seed/testCommentarySimulator.js",
     "test:ask": "node --test seed/testAskMatch.js",
     "test:gemini": "node --test seed/testGeminiService.js",

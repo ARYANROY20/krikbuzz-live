@@ -6,6 +6,7 @@ import {
   authenticateChatUser,
   createChatWebSocketUrl,
   createMatchWebSocketUrl,
+  fetchBallHistory,
   getApiBaseUrl,
   getApiConfigurationError,
   fetchCommentaryHistory,
@@ -57,16 +58,26 @@ test("existing authentication API and WebSocket cycle URL are reused", async () 
     fetchImpl: async (...args) => { call = args; return ok({ token: "jwt", user: { name: "Fan" } }); },
   });
   assert.equal(call[0], "http://localhost:5000/api/auth/signup");
-  const url = new URL(createChatWebSocketUrl("demo", 5));
+  const url = new URL(createChatWebSocketUrl("demo", 5, 42));
   assert.equal(url.protocol, "ws:");
   assert.equal(url.pathname, "/ws");
   assert.equal(url.searchParams.get("matchId"), "demo");
   assert.equal(url.searchParams.get("cycleId"), "5");
+  assert.equal(url.searchParams.get("since"), "42");
   const liveUrl = new URL(createMatchWebSocketUrl("demo"));
   assert.equal(liveUrl.searchParams.get("matchId"), "demo");
   assert.equal(liveUrl.searchParams.has("cycleId"), false);
   const resumedUrl = new URL(createMatchWebSocketUrl("demo", undefined, 42));
   assert.equal(resumedUrl.searchParams.get("since"), "42");
+});
+
+test("web ball history can request only the active cycle while default since remains global", async () => {
+  const calls = [];
+  const fetchImpl = async (...args) => { calls.push(args[0]); return ok({ balls: [] }); };
+  await fetchBallHistory("demo", 0, { cycleId: 5, fetchImpl });
+  await fetchBallHistory("demo", 12, { fetchImpl });
+  assert.equal(calls[0], "http://localhost:5000/api/matches/demo/balls?since=0&cycleId=5");
+  assert.equal(calls[1], "http://localhost:5000/api/matches/demo/balls?since=12");
 });
 
 test("rejected API response preserves the safe status and message", async () => {

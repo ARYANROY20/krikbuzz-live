@@ -129,6 +129,7 @@ npm run test:ask-rate-limit
 npm run test:websocket-reliability
 npm run test:auth
 npm run test:summary
+npm run test:ball-cycle-history
 node --test seed/testSimulatorRealism.js seed/testPredictionSettlement.js
 node --test seed/testBackendRules.js seed/testInningsCompletion.js seed/testCommentarySimulator.js
 ```

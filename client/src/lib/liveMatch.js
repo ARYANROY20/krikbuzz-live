@@ -68,8 +68,10 @@ export const loadLiveMatch = async (matchId, {
   const matches = Array.isArray(result?.matches) ? result.matches : [];
   const match = matches.find((item) => item.matchId === matchId);
   if (!match) return { matches, match: null, ballState: emptyBallState(matchId) };
-  const history = await getBalls(matchId, 0);
-  const ballState = appendBallEvents(emptyBallState(matchId), history?.balls ?? []);
+  const history = await getBalls(matchId, 0, { cycleId: match.cycleId ?? 1 });
+  const currentCycleBalls = [...(history?.balls ?? [])].sort((a, b) => a.seq - b.seq);
+  const lastSeq = Math.max(Number.isSafeInteger(match.lastSeq) ? match.lastSeq : 0, ...currentCycleBalls.map((ball) => ball.seq));
+  const ballState = { ...emptyBallState(matchId), balls: currentCycleBalls, lastSeq };
   return { matches, match, ballState };
 };
 

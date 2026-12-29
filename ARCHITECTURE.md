@@ -42,7 +42,7 @@ REST routes registered in the current server:
 | `POST /api/auth/signup` | Public | Create a fan account and return a JWT. |
 | `POST /api/auth/login` | Public | Verify credentials and return a JWT. |
 | `GET /api/matches` | Public | List match state. |
-| `GET /api/matches/:id/balls?since=...` | Public | Read ball history after a sequence. |
+| `GET /api/matches/:id/balls?since=...&cycleId=...` | Public | Read ball history after a sequence. Optional `cycleId` scopes the browser's initial load; omitted `cycleId` preserves the global all-cycle response. |
 | `POST /api/matches/:id/simulate` | Admin JWT | Start the simulator for an eligible match. |
 | `GET /api/matches/:id/commentary?cycleId=...` | Public | Read current or completed-cycle commentary history. |
 | `POST /api/matches/:id/ask` | Public, rate limited | Ask a question against persisted match data. |

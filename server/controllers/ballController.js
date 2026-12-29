@@ -22,6 +22,18 @@ export const getBalls = async (req, res) => {
       });
     }
 
+    const requestedCycle = req.query.cycleId;
+    let cycleFilter = {};
+    if (requestedCycle !== undefined) {
+      if (typeof requestedCycle !== "string" || !/^\d+$/.test(requestedCycle) || !Number.isSafeInteger(Number(requestedCycle)) || Number(requestedCycle) < 1) {
+        return res.status(400).json({ message: "cycleId must be a positive integer" });
+      }
+      const cycleId = Number(requestedCycle);
+      cycleFilter = cycleId === 1
+        ? { $or: [{ cycleId: 1 }, { cycleId: { $exists: false } }] }
+        : { cycleId };
+    }
+
     // Check whether the match exists.
     const match = await Match.findOne({ matchId: id });
 
@@ -35,6 +47,7 @@ export const getBalls = async (req, res) => {
     const balls = await Ball.find({
       matchId: id,
       seq: { $gt: sinceSeq },
+      ...cycleFilter,
     })
       .sort({ seq: 1 })
       .lean();

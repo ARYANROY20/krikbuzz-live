@@ -499,12 +499,13 @@ const mergeChatMessages = (current, incoming) => {
   ).slice(-50);
 };
 
-function FanChat({ matchId, session, onSessionChange }) {
+function FanChat({ matchId, lastSeq = 0, session, onSessionChange }) {
   const [text, setText] = useState("");
   const [messages, setMessages] = useState([]);
   const socketRef = useRef(null);
   const [cycleId, setCycleId] = useState(null);
   const cycleRef = useRef(null);
+  const lastSeqRef = useRef(Number.isSafeInteger(lastSeq) && lastSeq >= 0 ? lastSeq : 0);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [connection, setConnection] = useState("connecting");
   const [chatError, setChatError] = useState("");
@@ -515,6 +516,10 @@ function FanChat({ matchId, session, onSessionChange }) {
   const [authPassword, setAuthPassword] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState("");
+
+  useEffect(() => {
+    if (Number.isSafeInteger(lastSeq) && lastSeq > lastSeqRef.current) lastSeqRef.current = lastSeq;
+  }, [lastSeq]);
 
   useEffect(() => {
     if (!matchId) return undefined;
@@ -549,7 +554,7 @@ function FanChat({ matchId, session, onSessionChange }) {
         return;
       }
       setConnection("connecting");
-      socket = new WebSocket(createChatWebSocketUrl(matchId, cycleRef.current));
+      socket = new WebSocket(createChatWebSocketUrl(matchId, cycleRef.current, lastSeqRef.current));
       socketRef.current = socket;
       socket.onopen = () => { if (!disposed) setConnection("connected"); };
       socket.onmessage = (event) => {
@@ -568,7 +573,9 @@ function FanChat({ matchId, session, onSessionChange }) {
             setMessages((current) => mergeChatMessages(current, [payload.message]));
           }
         } else if (payload.type === "ball" && cycleRef.current !== null
-          && Number(payload.ball?.cycleId) > Number(cycleRef.current)) {
+          && Number.isSafeInteger(payload.seq)) {
+          lastSeqRef.current = Math.max(lastSeqRef.current, payload.seq);
+          if (Number(payload.ball?.cycleId) <= Number(cycleRef.current)) return;
           const nextCycle = Number(payload.ball.cycleId);
           cycleRef.current = nextCycle;
           setCycleId(nextCycle);
@@ -934,7 +941,7 @@ function App() {
       {modal === "scorecard" && <Scorecard matchView={matchView} loading={matchesLoading || (!matchesError && liveLoading)} error={matchesError || liveState.error} />}
       {modal === "stats" && <Stats matchView={matchView} />}
       {modal === "leaderboard" && <Leaderboard matchId={selectedMatchId} refreshKey={leaderboardRefreshVersion} full />}
-      {modal === "chat" && <FanChat matchId={selectedMatchId} session={chatSession} onSessionChange={setChatSession} />}
+      {modal === "chat" && <FanChat matchId={selectedMatchId} lastSeq={Math.max(liveState.lastSeq, selectedMatch?.lastSeq ?? 0)} session={chatSession} onSessionChange={setChatSession} />}
     </dialog>
   </>;
 }

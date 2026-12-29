@@ -96,13 +96,14 @@ test("initial loading uses match listing and ball history and builds persisted s
   const calls = [];
   const loaded = await loadLiveMatch("demo", {
     getMatches: async () => ({ count: 1, matches: [match] }),
-    getBalls: async (id, since) => { calls.push([id, since]); return { balls: [deliveries[0]] }; },
+    getBalls: async (id, since, options) => { calls.push([id, since, options]); return { balls: [deliveries[1], deliveries[2]] }; },
   });
   assert.equal(loaded.match.matchId, "demo");
-  assert.deepEqual(calls, [["demo", 0]]);
-  assert.equal(loaded.ballState.lastSeq, 1);
-  const view = buildMatchView({ ...loaded.match, cycleId: 1 }, loaded.ballState.balls);
-  assert.equal(view.teamScores.find((team) => team.name === "India").score.runs, 6);
+  assert.deepEqual(calls, [["demo", 0, { cycleId: 2 }]]);
+  assert.equal(loaded.ballState.lastSeq, 122);
+  assert.deepEqual(loaded.ballState.balls.map((ball) => ball.seq), [121, 122]);
+  const view = buildMatchView({ ...loaded.match, cycleId: 2 }, loaded.ballState.balls);
+  assert.equal(view.teamScores.find((team) => team.name === "India").score.runs, 5);
   assert.equal(view.currentInnings.overs, "0.1");
 });
 

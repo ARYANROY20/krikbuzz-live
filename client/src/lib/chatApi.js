@@ -47,9 +47,12 @@ export const fetchMatches = (options = {}) => requestJson("/api/matches", option
 
 export const fetchBallHistory = (matchId, since = 0, options = {}) => {
   const safeSince = Number.isSafeInteger(since) && since >= 0 ? since : 0;
+  const { cycleId, ...requestOptions } = options;
+  const query = new URLSearchParams({ since: String(safeSince) });
+  if (Number.isSafeInteger(cycleId) && cycleId >= 1) query.set("cycleId", String(cycleId));
   return requestJson(
-    `/api/matches/${encodeURIComponent(matchId)}/balls?since=${safeSince}`,
-    options,
+    `/api/matches/${encodeURIComponent(matchId)}/balls?${query}`,
+    requestOptions,
   );
 };
 
@@ -96,8 +99,8 @@ export const authenticateChatUser = (mode, credentials, options = {}) => request
   { ...options, method: "POST", body: credentials },
 );
 
-export const createChatWebSocketUrl = (matchId, cycleId) => {
-  return createMatchWebSocketUrl(matchId, cycleId);
+export const createChatWebSocketUrl = (matchId, cycleId, since) => {
+  return createMatchWebSocketUrl(matchId, cycleId, since);
 };
 
 export const createMatchWebSocketUrl = (matchId, cycleId, since, baseUrl = getApiBaseUrl()) => {
