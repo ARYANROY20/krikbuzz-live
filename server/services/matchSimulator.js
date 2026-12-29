@@ -113,7 +113,7 @@ const ensureDemoMatch = async (matchId) => {
 
 // One in-process simulator per externally visible match ID. The returned stop
 // function is idempotent; an in-flight transaction may finish before shutdown.
-export const startMatchSimulator = (matchId = "demo", intervalMs = 2500, options = {}) => {
+export const startMatchSimulator = (matchId = "demo", intervalMs = 2000, options = {}) => {
   const existing = simulatorHandles.get(matchId);
   if (existing) return existing.stop;
 
@@ -158,7 +158,13 @@ export const startMatchSimulator = (matchId = "demo", intervalMs = 2500, options
         retryDelay = Math.min(Math.max(intervalMs, 1000) * 2, 10000);
         return;
       }
-      if (match.status === "completed") {
+      const currentInningsState = getCurrentInningsDoc(match);
+      const inningsComplete = currentInningsState && (
+        currentInningsState.status === "completed" || currentInningsState.wickets >= 10 ||
+        (match.maxOvers !== null && currentInningsState.legalBalls >= match.maxOvers * 6) ||
+        (currentInningsState.target !== null && currentInningsState.runs >= currentInningsState.target)
+      );
+      if (match.status === "completed" || match.status === "upcoming" || inningsComplete) {
         await startNextMatchCycle(matchId);
         match = await Match.findOne({ matchId });
         log.info?.(`Started cycle ${match.cycleId} for ${matchId}; sequence continues at ${match.lastSeq}`);
@@ -200,7 +206,7 @@ export const startMatchSimulator = (matchId = "demo", intervalMs = 2500, options
       log.error?.(`Simulator error for ${matchId}:`, safeErrorMessage(error));
       // Retry transient database errors with capped backoff. State errors are
       // retried too, allowing an operator or another process to restore live state.
-      retryDelay = Math.min(Math.max(intervalMs, 1000) * 2, 10000);
+      retryDelay = Math.min(Math.max(intervalMs, 1000), 3000);
     } finally {
       handle.inFlight = false;
       if (handle.stopped) {

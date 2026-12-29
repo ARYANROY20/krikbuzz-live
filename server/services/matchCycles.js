@@ -11,7 +11,16 @@ export const startNextMatchCycle = async (matchId) => {
     await session.withTransaction(async () => {
       const match = await Match.findOne({ matchId }).session(session);
       if (!match) throw new Error("Match not found");
-      if (match.status !== "completed") throw new Error("Match is not completed");
+      const activeInnings = match.innings.find((item) => item.inningsNumber === match.currentInnings);
+      const inningsAlreadyComplete = activeInnings && (
+        activeInnings.status === "completed" ||
+        activeInnings.wickets >= 10 ||
+        (match.maxOvers !== null && activeInnings.legalBalls >= match.maxOvers * 6) ||
+        (activeInnings.target !== null && activeInnings.runs >= activeInnings.target)
+      );
+      if (match.status !== "completed" && !(match.matchId === "demo" && (match.status === "upcoming" || inningsAlreadyComplete))) {
+        throw new Error("Match is not ready for a new cycle");
+      }
 
       await MatchCycle.create([{
         cycleId: match.cycleId ?? 1,
