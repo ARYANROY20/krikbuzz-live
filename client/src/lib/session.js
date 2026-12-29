@@ -1,5 +1,11 @@
 const STORAGE_KEY = "krikbuzz.session";
 
+export const getUserInitials = (name) => {
+  const parts = typeof name === "string" ? name.trim().split(/\s+/).filter(Boolean) : [];
+  if (parts.length === 0) return "GU";
+  return `${parts[0][0]}${parts.length > 1 ? parts.at(-1)[0] : ""}`.toUpperCase();
+};
+
 export const isSessionValid = (session, nowSeconds = Date.now() / 1000) => {
   if (!session || typeof session.token !== "string" || !session.token) return false;
   try {

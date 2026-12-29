@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isSessionValid, readSession, writeSession } from "./session.js";
+import { getUserInitials, isSessionValid, readSession, writeSession } from "./session.js";
 
 const token = (exp) => `header.${btoa(JSON.stringify({ exp })).replaceAll("=", "").replaceAll("+", "-").replaceAll("/", "_")}.signature`;
 const storage = () => {
@@ -24,4 +24,10 @@ test("malformed tokens are rejected and cleared", () => {
   local.setItem("krikbuzz.session", JSON.stringify({ token: "broken", user: {} }));
   assert.equal(readSession(local), null);
   assert.equal(local.getItem("krikbuzz.session"), null);
+});
+
+test("profile initials use the signed-in user's name and have a guest fallback", () => {
+  assert.equal(getUserInitials("Alex Morgan"), "AM");
+  assert.equal(getUserInitials("Ravi"), "R");
+  assert.equal(getUserInitials(null), "GU");
 });
