@@ -28,7 +28,7 @@ flowchart LR
   API -->|moderation request| Gemini
 ```
 
-The Express app and WebSocket server share one Node HTTP server. `server/server.js` connects MongoDB before creating that server, starts the commentary worker, and optionally starts the `demo` simulator only when `DEMO_SIMULATOR_ENABLED=true`.
+The Express app and WebSocket server share one Node HTTP server. `server/server.js` connects MongoDB before creating that server, starts the commentary worker, and optionally starts the `demo` simulator only when `DEMO_SIMULATOR_ENABLED=true`. The simulator defaults to a two-second interval and repairs stuck `demo` state by advancing the cycle while preserving every ball and the global sequence.
 
 ## Frontend/backend communication
 
@@ -52,7 +52,7 @@ REST routes registered in the current server:
 | `GET /api/matches/:id/predictions/me?...` | Fan/admin JWT | Read the signed-in user's prediction for a context. |
 | `GET /api/matches/:id/leaderboard` | Public | Read match leaderboard. |
 
-The WebSocket endpoint is `/ws`, with query values `matchId`, optional `since`, and optional `cycleId`. Browser origins are checked against `CLIENT_URL` in production. Clients without an `Origin` header are allowed by the current verifier. WebSocket connection does not require a JWT.
+The WebSocket endpoint is `/ws`, with query values `matchId`, optional `since`, and optional `cycleId`. Browser origins are checked against `CLIENT_URL` in production. Clients without an `Origin` header are allowed by the current verifier. WebSocket connection does not require a JWT. Chat and commentary sockets receive live events without replaying chat/commentary history; the web client loads bounded history for the active cycle over REST. Ball replay remains sequence based and follows the public `since` contract.
 
 ## MongoDB models and relationships
 
@@ -60,7 +60,7 @@ The schemas live in `server/models`:
 
 | Model/collection | Main data and relationship |
 | --- | --- |
-| `Match` / `matches` | Stable unique `matchId`, active `cycleId`, teams, format, innings, aggregate/current score fields, status/result, sequence counter, and simulator lease. Innings are embedded subdocuments. |
+| `Match` / `matches` | Stable unique `matchId`, active `cycleId`, teams, format, innings, aggregate/current score fields, status/result, sequence counter, and simulator lease. Innings are embedded subdocuments and store summary status plus exactly three completed highlights. |
 | `MatchCycle` / `matchcycles` | Completed historical cycle snapshot keyed uniquely by `(matchId, cycleId)`. It stores result, innings snapshot, completion time, and final sequence. `matchId` refers to the stable match identity, not a Mongoose reference. |
 | `Ball` / `balls` | One committed delivery with match/cycle identifiers, innings, globally increasing per-match `seq`, over/ball position, players, runs, extras, and wicket data. `(matchId, seq)` is unique. |
 | `CommentaryJob` / `commentaryjobs` | Durable job and delivery snapshot keyed uniquely by `(matchId, cycleId, seq)`. It tracks status, attempts, retry time, lease, worker, safe error diagnostics, and completion time. |
@@ -68,6 +68,8 @@ The schemas live in `server/models`:
 | `User` / `users` | Unique normalized email, name, password hash (excluded from normal query selection), and `fan` or `admin` role. |
 | `Chat` / `chats` | Match/cycle, user ObjectId (`userId` references `User`), display-name snapshot, text, moderation flag, and timestamps. |
 | `Prediction` / `predictions` | Match/cycle, user ObjectId (`userId` references `User`), innings, over, selected bucket, points, and evaluation state. Unique per `(matchId, cycleId, userId, innings, over)`. |
+
+Predictions for a final partial over are settled at innings completion using all stored deliveries in that over, including extras. Points use the normal run buckets (`0-5`, `6-10`, `11+`). Updates filter on `isEvaluated: false`; startup and simulator recovery revisit unsettled predictions so a crash cannot score one twice or leave an ended innings pending. The leaderboard filters to the active `cycleId`.
 
 `Ball`, `CommentaryJob`, and `Commentary` share match/cycle/sequence identity but use string match IDs rather than MongoDB foreign keys. `MatchCycle` preserves completed cycle summaries while the active match document advances. Chat history is cycle scoped; ball sequence remains global across cycles so replay can resume by `since` alone.
 
@@ -85,11 +87,13 @@ The React client reconnects with exponential delays capped at eight seconds and 
 
 The `CommentaryJob` outbox record is created in the same database transaction as its ball. The worker starts when the API starts, polls every two seconds, and also receives a notification after a committed simulated delivery. It allows up to two concurrent jobs by default.
 
-The worker atomically claims the oldest due pending job, or a processing job whose lease expired. Claiming sets `processing`, assigns a 25 second lease and worker ID, and increments `attempts`. It generates from the saved delivery snapshot, validates the response (single line, at most 280 characters and 40 words), and inserts the unique `Commentary` record. It marks the owned job `completed`, then broadcasts only if the active match is still on the same cycle and the worker still owns the job update. Duplicate commentary identity is treated as already persisted.
+The worker atomically claims the oldest due pending job, or a processing job whose lease expired. Claiming sets `processing`, assigns a 25 second lease and worker ID, and increments `attempts`. It generates from the saved delivery snapshot, validates the response (single line, at most 280 characters and 40 words), and inserts the unique `Commentary` record. On Gemini failure, it saves the data-only fallback and marks the job completed. Safe diagnostic categories/status/request IDs are stored without raw provider error text. Expired leases allow a later worker/process to recover jobs abandoned by a crash. Shutdown stops polling and waits up to four seconds for in-flight work before reporting a remaining count; a still-processing job can be recovered after its lease expires.
 
-Retryable failures return the job to `pending` with exponential delays starting at two seconds and capped at 15 seconds; HTTP 429 responses receive a 10 second cooldown floor, also capped by the maximum. Missing configuration, blocked output, HTTP 400/401/403, and exhausted retries are terminal and mark the job `failed`. Safe diagnostic categories/status/request IDs are stored without raw provider error text. Expired leases allow a later worker/process to recover abandoned jobs. Shutdown stops polling and waits up to four seconds for in-flight work before reporting a remaining count; a still-processing job can be recovered after its lease expires.
+Commentary is asynchronous and does not block ball persistence or broadcast. Gemini has a 2.5 second request timeout; on provider failure or timeout, the worker persists and broadcasts a concise template built only from the committed delivery snapshot. The unique `(matchId, cycleId, seq)` key makes the fallback race safe.
 
-Commentary is intentionally eventual and may be absent after a terminal AI failure. Ball persistence and broadcast do not depend on commentary success.
+## Innings summaries
+
+When an innings completes, the simulator claims its stored innings summary once and sends the completed innings plus persisted deliveries to Gemini. Exactly three validated lines are saved on the innings. A 30 second claim lease allows recovery after a process crash, including when the completed cycle has already moved into `MatchCycle`. If Gemini fails or returns anything other than three lines, the service saves exactly three highlights derived from the persisted score and deliveries. The scorecard displays the saved highlights.
 
 ## Gemini integration
 
@@ -103,15 +107,15 @@ Gemini output does not authoritatively update scores or delivery records. Tests 
 
 ## Authentication and authorization
 
-Signup hashes a password with bcryptjs and issues a JWT that expires in seven days. New accounts receive the `fan` role. Login compares the submitted password against the hash. Protected routes require `Authorization: Bearer <token>`; middleware verifies the token with `JWT_SECRET` and reloads the user from MongoDB. The simulator route additionally requires `role === "admin"`. No endpoint creates an admin account, and WebSocket subscriptions and read-only match/AI routes are public.
+Signup hashes a password with bcryptjs and issues a JWT that expires in seven days. New accounts receive the `fan` role. Login compares the submitted password against the hash and is limited to ten attempts per IP in ten minutes. Non-string auth fields return 400. Protected routes require `Authorization: Bearer <token>`; middleware verifies the token with `JWT_SECRET` and reloads the user from MongoDB. The simulator route additionally requires `role === "admin"`. The client keeps the session in `sessionStorage`, checks token expiry on load, and clears it when an authenticated API request returns 401. Admins are provisioned with the guarded email promotion script; WebSocket subscriptions and read-only match/AI routes are public.
 
 ## Trade-offs and limitations
 
 - Ball and commentary-job creation are transactional. This makes the outbox durable with the committed delivery, but requires a MongoDB deployment that supports transactions.
-- Commentary uses persisted jobs, leases, bounded concurrency, and retries so transient provider failures do not lose work. It remains eventually consistent and can reach a permanent failed state.
+- Commentary uses persisted jobs, leases, and bounded concurrency; provider failures settle through a durable data-only fallback.
 - Ball replay uses a global per-match sequence across cycles. Commentary and chat remain cycle scoped. The WebSocket server and rate limiters are process local, so the deployment guide recommends one backend instance.
 - The optional simulator is disabled unless explicitly enabled. On Render's documented Free Web Service tier, a service can spin down after 15 minutes without qualifying inbound activity and can take about a minute to wake. A simulator running only in process memory can stop during sleep/restart; this tier does not guarantee an always-running match. Browser reconnect and persisted ball replay help clients recover after wake.
-- Gemini free-tier access and quotas vary by model and project. Rate limits or quota exhaustion can interrupt AI features. Backend errors are normalized, chat moderation fails closed, and commentary has retry/terminal failure states.
+- Gemini free-tier access and quotas vary by model and project. Rate limits or quota exhaustion can interrupt AI features. Backend errors are normalized and chat moderation fails closed. Commentary always falls back to a stored delivery-only line after provider failure.
 - The deployment uses Vercel for the frontend and Render for the backend. Render's dashboard reports **Live** and Vercel's dashboard reports **Ready**. The frontend loads and displays **LiveFeed Connected**; match data and Ask the Match were observed working. New per-ball AI commentary generation has not yet been verified in production. These observations do not establish that the simulator is running.
 
 ## Production deployment observations

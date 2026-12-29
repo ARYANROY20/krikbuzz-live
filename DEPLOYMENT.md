@@ -23,13 +23,13 @@ Set these environment variables in the Render service dashboard:
 | `CLIENT_URL` | Exact Vercel site origin, with no path, for example `https://your-project.vercel.app` |
 | `GEMINI_API_KEY` | Gemini Developer API key from Google AI Studio; keep it in Render secrets |
 | `GEMINI_MODEL` | Model available to the project's Gemini API tier, for example `gemini-3.5-flash-lite` |
-| `DEMO_SIMULATOR_ENABLED` | `false` for manual start only |
+| `DEMO_SIMULATOR_ENABLED` | `true` to automatically run the looping `demo` simulator |
 
 Do not set API secrets in Vercel. Production startup refuses to run if `MONGODB_URI`, `JWT_SECRET`, or `CLIENT_URL` is missing. CORS and browser WebSocket connections accept only the configured `CLIENT_URL`; command-line/non-browser WebSocket clients with no `Origin` remain supported.
 
 ### Free service behavior
 
-Render Free Web Services can spin down after 15 minutes without inbound HTTP requests or inbound messages on existing WebSocket connections. They can take about a minute to wake on the next request/connection. Browsers reconnect automatically and the ball feed uses sequence replay after reconnect. The simulator is deliberately disabled by default, and a manual simulator run can stop when the free service sleeps. This tier does not provide an always-running match. [Render free-service limits](https://render.com/docs/free)
+Render Free Web Services can spin down after 15 minutes without inbound HTTP requests or inbound messages on existing WebSocket connections. They can take about a minute to wake on the next request/connection. Browsers reconnect automatically and the ball feed uses sequence replay after reconnect. Set `DEMO_SIMULATOR_ENABLED=true` to start the `demo` loop automatically. The simulator repairs stuck demo state by starting another cycle while preserving balls and sequence numbers. Render sleep or restart pauses the in-process loop until the service wakes; this tier does not provide an always-running match. [Render free-service limits](https://render.com/docs/free)
 
 ## Vercel frontend
 
@@ -96,6 +96,8 @@ The repository also contains `server/seed/migrateMatchesToInnings.js` (writes ma
 ## Admin simulator
 
 Signup creates fan accounts only; there is no public admin signup or in-app admin provisioning endpoint. An authorized database operator must verify the intended account and grant its `role` as `admin` through a controlled Atlas administrative workflow. Keep that operator access separate from the Render application's database credentials, audit the grant, and do not expose admin credentials to the browser.
+
+Promote an existing account with `node seed/promoteUserToAdmin.js user@example.com --apply` from `server` after confirming that `MONGODB_URI` points to the intended database. The script requires `--apply` and is not run by deployment.
 
 After signing in as that administrator, use the existing protected endpoint with the intended match ID (normally `demo`):
 

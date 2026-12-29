@@ -153,6 +153,13 @@ export const recoverPendingPredictionSettlements = async (matchId) => {
   return results;
 };
 
+export const recoverAllPendingPredictionSettlements = async () => {
+  const matchIds = await Prediction.distinct("matchId", { isEvaluated: false });
+  const results = [];
+  for (const matchId of matchIds) results.push(...await recoverPendingPredictionSettlements(matchId));
+  return results;
+};
+
 // Evaluate predictions after an over is completed.
 export const evaluateCompletedOver = async ({
   matchId,
