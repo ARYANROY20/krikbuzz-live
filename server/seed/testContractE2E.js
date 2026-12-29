@@ -124,7 +124,7 @@ try {
   const matchList = await fetch(`${baseUrl}/api/matches`).then((response) => response.json());
   assert.ok(matchList.matches.some((match) => match.matchId === matchId));
   const ballsAfterZero = await fetch(`${baseUrl}/api/matches/${matchId}/balls?since=0`).then((response) => response.json());
-  assert.deepEqual(ballsAfterZero.balls.map((ball) => ball.seq), expectedSeqs);
+  assert.deepEqual(ballsAfterZero.balls.map((ball) => ball.seq), saved.map((ball) => ball.seq));
   const authEmail = `${matchId}@example.test`;
   const signup = await fetch(`${baseUrl}/api/auth/signup`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Contract Fan", email: authEmail, password: "contract-password" }) }).then((response) => response.json());
   assert.ok(signup.token && signup.user);

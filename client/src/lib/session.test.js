@@ -10,11 +10,14 @@ const storage = () => {
 
 test("session storage restores valid sessions and removes expired tokens", () => {
   const local = storage();
-  const session = { token: token(2000), user: { name: "Test Fan" } };
-  assert.equal(isSessionValid(session, 1000), true);
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const session = { token: token(nowSeconds + 3600), user: { name: "Test Fan" } };
+  assert.equal(isSessionValid(session, nowSeconds), true);
   writeSession(session, local);
   assert.deepEqual(readSession(local), session);
-  local.setItem("krikbuzz.session", JSON.stringify({ token: token(999), user: {} }));
+  const expired = { token: token(nowSeconds - 1), user: {} };
+  assert.equal(isSessionValid(expired, nowSeconds), false);
+  local.setItem("krikbuzz.session", JSON.stringify(expired));
   assert.equal(readSession(local), null);
   assert.equal(local.getItem("krikbuzz.session"), null);
 });
