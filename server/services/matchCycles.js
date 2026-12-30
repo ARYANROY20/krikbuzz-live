@@ -1,6 +1,9 @@
 import mongoose from "mongoose";
 import Match from "../models/Match.js";
 import MatchCycle from "../models/MatchCycle.js";
+import Ball from "../models/Ball.js";
+import Commentary from "../models/Commentary.js";
+import CommentaryJob from "../models/CommentaryJob.js";
 import { buildInitialInnings } from "./matchHelpers.js";
 
 export const startNextMatchCycle = async (matchId) => {
@@ -55,6 +58,22 @@ export const startNextMatchCycle = async (matchId) => {
       match.markModified("innings");
       await match.save({ session });
       nextCycle = match.cycleId;
+
+      // Keep the active and immediately previous demo cycles replayable. This
+      // is deliberately restricted to the demo match and leaves global seq
+      // untouched so new deliveries continue the match-wide sequence.
+      if (matchId === "demo") {
+        const olderThanPreviousCycle = { $lt: nextCycle - 1 };
+        const cycleFilter = {
+          matchId: "demo",
+          ...(nextCycle - 1 > 1
+            ? { $or: [{ cycleId: olderThanPreviousCycle }, { cycleId: { $exists: false } }] }
+            : { cycleId: olderThanPreviousCycle }),
+        };
+        await Ball.deleteMany(cycleFilter, { session });
+        await Commentary.deleteMany(cycleFilter, { session });
+        await CommentaryJob.deleteMany(cycleFilter, { session });
+      }
     });
     return nextCycle;
   } finally {
