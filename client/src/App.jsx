@@ -234,7 +234,7 @@ function Commentary({ matchId, onConnectionChange }) {
     };
   }, [matchId, onConnectionChange]);
 
-  const visibleEntries = expanded ? entries : entries.slice(-3);
+  const visibleEntries = expanded ? [...entries].reverse() : entries.slice(-3).reverse();
   if (!matchId) return <section aria-labelledby="commentary-heading"><h2 id="commentary-heading" className="font-display text-[clamp(2.25rem,4vw,3.5rem)] leading-none font-extrabold uppercase">Live ball-by-ball</h2><p className="border-t border-line py-5 text-muted" role="status">Select a match to view commentary.</p></section>;
   return <section aria-labelledby="commentary-heading">
     <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2"><h2 id="commentary-heading" className="font-display text-[clamp(2.25rem,4vw,3.5rem)] leading-none font-extrabold uppercase">Live ball-by-ball</h2><span className={`${caps} flex items-center gap-2 text-muted`}><span aria-hidden="true" className={`size-1.5 ${connection === "connected" ? "bg-lime" : "bg-gold"}`} /> AI commentary: {connection === "connected" ? "connected" : connection === "connecting" ? "connecting" : "reconnecting"}{cycleId ? ` / Cycle ${cycleId}` : ""}</span></div>

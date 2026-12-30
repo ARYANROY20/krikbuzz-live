@@ -222,7 +222,7 @@ export const buildMatchView = (match, allBalls = []) => {
     target,
     latestBalls: latestBalls.map((ball) => ({
       seq: ball.seq,
-      label: `${Number(ball.over) + 1}.${ball.ball}`,
+      label: `${Number(ball.over)}.${ball.ball}`,
       outcome: ball.isWicket ? "W" : String(ball.totalRuns),
       runs: ball.totalRuns,
     })),
