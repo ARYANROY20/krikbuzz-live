@@ -76,7 +76,7 @@ test("commentary uses the shared Gemini service and sends only committed deliver
   assert.deepEqual(Object.keys(parsed), ["delivery"]);
   assert.deepEqual(parsed.delivery, {
     innings: 1,
-    over: 4,
+    over: 5,
     ball: 2,
     batter: "Batter",
     bowler: "Bowler",

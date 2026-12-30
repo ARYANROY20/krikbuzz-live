@@ -69,7 +69,7 @@ const deliveryContext = (ball) => {
   const extraType = ball.extraType ?? null;
   return {
     innings: ball.innings,
-    over: ball.over,
+    over: ball.over+1,
     ball: ball.ball,
     batter: ball.batter,
     bowler: ball.bowler,
