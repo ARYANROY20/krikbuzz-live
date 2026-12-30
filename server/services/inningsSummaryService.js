@@ -58,7 +58,7 @@ export const generateAndSaveInningsSummary = async (
     const output = await generateText({
       systemInstruction: "Write exactly three concise highlights from the supplied stored innings and delivery data. Do not add headings or invent facts. Return one highlight per line.",
       contents: JSON.stringify(context),
-      timeoutMs: 2_500,
+      timeoutMs: 12_000,
     });
     highlights = parseThreeHighlights(output);
   } catch {

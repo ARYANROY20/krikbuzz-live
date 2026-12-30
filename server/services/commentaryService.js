@@ -5,7 +5,7 @@ import Match from "../models/Match.js";
 import { generateGeminiText, GeminiServiceError } from "./geminiService.js";
 import { broadcastCommentary } from "./websocket.js";
 
-const DEFAULT_TIMEOUT_MS = 2_500;
+const DEFAULT_TIMEOUT_MS = 12_000;
 const DEFAULT_MAX_CONCURRENCY = 2;
 const DEFAULT_LEASE_MS = 25_000;
 const DEFAULT_POLL_INTERVAL_MS = 2_000;
