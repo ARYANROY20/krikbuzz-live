@@ -18,9 +18,16 @@ const generateToken = (user) => {
 };
 
 // Register a new user
-export const signup = async (req, res) => {
+export const createSignupController = ({ UserModel = User, hash = bcrypt.hash, signToken = generateToken } = {}) => async (req, res) => {
     try {
+        if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+            return res.status(400).json({ message: 'Name, email and password must be strings' });
+        }
         const { name, email, password } = req.body;
+
+        if ([name, email, password].some((value) => typeof value !== 'string')) {
+            return res.status(400).json({ message: 'Name, email and password must be strings' });
+        }
 
         if (!name || !email || !password) {
             return res.status(400).json({
@@ -34,7 +41,7 @@ export const signup = async (req, res) => {
             });
         }
 
-        const existingUser = await User.findOne({
+        const existingUser = await UserModel.findOne({
             email: email.toLowerCase().trim()
         });
 
@@ -44,15 +51,15 @@ export const signup = async (req, res) => {
             });
         }
 
-        const hashedPassword = await bcrypt.hash(password, 12);
+        const hashedPassword = await hash(password, 12);
 
-        const user = await User.create({
+        const user = await UserModel.create({
             name,
             email,
             password: hashedPassword
         });
 
-        const token = generateToken(user);
+        const token = signToken(user);
 
         return res.status(201).json({
             token,
@@ -71,11 +78,19 @@ export const signup = async (req, res) => {
         });
     }
 };
+export const signup = createSignupController();
 
 // Login an existing user
-export const login = async (req, res) => {
+export const createLoginController = ({ UserModel = User, compare = bcrypt.compare, signToken = generateToken } = {}) => async (req, res) => {
     try {
+        if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+            return res.status(400).json({ message: 'Email and password must be strings' });
+        }
         const { email, password } = req.body;
+
+        if (typeof email !== 'string' || typeof password !== 'string') {
+            return res.status(400).json({ message: 'Email and password must be strings' });
+        }
 
         if (!email || !password) {
             return res.status(400).json({
@@ -83,7 +98,7 @@ export const login = async (req, res) => {
             });
         }
 
-        const user = await User.findOne({
+        const user = await UserModel.findOne({
             email: email.toLowerCase().trim()
         }).select('+password');
 
@@ -93,7 +108,7 @@ export const login = async (req, res) => {
             });
         }
 
-        const isPasswordValid = await bcrypt.compare(
+        const isPasswordValid = await compare(
             password,
             user.password
         );
@@ -104,7 +119,7 @@ export const login = async (req, res) => {
             });
         }
 
-        const token = generateToken(user);
+        const token = signToken(user);
 
         return res.status(200).json({
             token,
@@ -123,3 +138,4 @@ export const login = async (req, res) => {
         });
     }
 };
+export const login = createLoginController();

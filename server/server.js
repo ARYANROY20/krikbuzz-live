@@ -14,6 +14,7 @@ import mongoose from 'mongoose';
 import { initializeWebSocket } from './services/websocket.js';
 import { createGracefulShutdown } from './services/gracefulShutdown.js';
 import { createHealthHandler } from './controllers/healthController.js';
+import { recoverAllPendingPredictionSettlements } from './services/predictionService.js';
 import {
   createCorsOptions,
   shouldStartDemoSimulator,
@@ -46,6 +47,7 @@ app.use('/api/matches', matchRoutes);
 const startServer = async () => {
   try {
     await connectDB();
+    await recoverAllPendingPredictionSettlements();
 
     // Create a shared HTTP server for Express and WebSocket.
     const httpServer = createServer(app);

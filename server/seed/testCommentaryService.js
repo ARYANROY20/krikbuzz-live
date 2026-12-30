@@ -4,6 +4,7 @@ import Commentary from "../models/Commentary.js";
 import CommentaryJob from "../models/CommentaryJob.js";
 import {
   CommentaryUnavailableError,
+  buildFallbackCommentary,
   createCommentaryWorker,
   getCommentaryFailureDiagnostic,
   generateAndPersistCommentary,
@@ -352,7 +353,7 @@ test("process restart recovery reclaims stale processing leases and skips alread
   assert.equal(store.jobs.every((j) => j.status === "completed"), true);
 });
 
-test("retry exhaustion marks job failed with safe diagnostic metadata", async () => {
+test("Gemini failure immediately persists and broadcasts a delivery-only fallback", async () => {
   let currentNow = 10_000;
   const store = makeInMemoryJobStore([
     {
@@ -366,14 +367,15 @@ test("retry exhaustion marks job failed with safe diagnostic metadata", async ()
       nextRetryAt: new Date(0),
     },
   ]);
-  const errors = [];
+  const saved = [];
+  const broadcasts = [];
   let generateCalls = 0;
 
   const worker = createCommentaryWorker({
     jobModel: store,
     commentaryModel: {
       exists: async () => null,
-      create: async () => { throw new Error("should not create"); },
+      create: async (doc) => { const value = { ...doc, createdAt: new Date(currentNow) }; saved.push(value); return value; },
     },
     matchModel: {
       findOne: () => ({ select: () => ({ lean: async () => ({ cycleId: 2 }) }) }),
@@ -384,40 +386,27 @@ test("retry exhaustion marks job failed with safe diagnostic metadata", async ()
       err.message = "secret_api_key_must_not_leak";
       throw err;
     },
-    broadcastGenerated: () => assert.fail("failed job must not broadcast"),
+    broadcastGenerated: (_id, event) => broadcasts.push(event),
     pollIntervalMs: 0,
     baseRetryDelayMs: 1_000,
     maxRetryDelayMs: 10_000,
     now: () => new Date(currentNow),
-    logger: { error: (...args) => errors.push(args) },
+    logger: { error() {} },
   });
 
-  // Attempt 1 -> pending with backoff
+  // No retry delay: a readable line is stored on the first provider failure.
   await worker.flush();
-  assert.equal(store.jobs[0].status, "pending");
+  assert.equal(store.jobs[0].status, "completed");
   assert.equal(store.jobs[0].attempts, 1);
-  assert.equal(store.jobs[0].nextRetryAt.getTime(), 11_000);
-
-  // Attempt 2 -> pending with 2s backoff
-  currentNow = 11_000;
-  await worker.flush();
-  assert.equal(store.jobs[0].status, "pending");
-  assert.equal(store.jobs[0].attempts, 2);
-  assert.equal(store.jobs[0].nextRetryAt.getTime(), 13_000);
-
-  // Attempt 3 -> exhausted -> failed
-  currentNow = 13_000;
-  await worker.flush();
-  assert.equal(generateCalls, 3);
-  assert.equal(store.jobs[0].status, "failed");
-  assert.equal(store.jobs[0].attempts, 3);
+  assert.equal(generateCalls, 1);
   assert.deepEqual(store.jobs[0].lastError, {
     category: "timeout_or_abort",
     status: 504,
     requestId: "req_retry_1",
   });
-  assert.equal(errors.length, 1);
-  assert.doesNotMatch(JSON.stringify(errors), /secret_api_key/);
+  assert.equal(saved[0].text, "Batter and Bowler: the delivery adds 4 runs.");
+  assert.equal(broadcasts.length, 1);
+  assert.doesNotMatch(JSON.stringify(saved), /secret_api_key/);
 });
 
 test("stale worker cannot overwrite a newer worker lease or emit duplicate broadcast", async () => {
@@ -497,7 +486,7 @@ test("stale worker cannot overwrite a newer worker lease or emit duplicate broad
   assert.equal(commentaryDocs.get("demo:2:88").text, "Fresh worker B line.");
 });
 
-test("permanent errors fail immediately without retry; 429 enforces extended cooldown", async () => {
+test("provider auth and quota errors also settle with fallbacks", async () => {
   let currentNow = 10_000;
   const store = makeInMemoryJobStore([
     { matchId: "demo", cycleId: 2, seq: 90, delivery: { ...ball, seq: 90 } },
@@ -508,7 +497,7 @@ test("permanent errors fail immediately without retry; 429 enforces extended coo
 
   const worker = createCommentaryWorker({
     jobModel: store,
-    commentaryModel: { exists: async () => null, create: async () => {} },
+    commentaryModel: { exists: async () => null, create: async (doc) => ({ ...doc, createdAt: new Date(currentNow) }) },
     matchModel: { findOne: () => ({ select: () => ({ lean: async () => ({ cycleId: 2 }) }) }) },
     pollIntervalMs: 0,
     baseRetryDelayMs: 1_000,
@@ -526,13 +515,16 @@ test("permanent errors fail immediately without retry; 429 enforces extended coo
   });
 
   await worker.flush();
-  // Seq 90 (401) failed permanently on attempt 1 without retrying.
+  // Both provider failure types settle immediately with persisted fallback lines.
   assert.equal(calls90, 1);
-  assert.equal(store.jobs[0].status, "failed");
+  assert.equal(store.jobs[0].status, "completed");
   assert.equal(store.jobs[0].attempts, 1);
 
-  // Seq 91 (429) scheduled retry with at least 10s cooldown.
   assert.equal(calls91, 1);
-  assert.equal(store.jobs[1].status, "pending");
-  assert.equal(store.jobs[1].nextRetryAt.getTime(), 20_000);
+  assert.equal(store.jobs[1].status, "completed");
+});
+
+test("fallback text reports only committed delivery values", () => {
+  assert.equal(buildFallbackCommentary({ ...ball, isWicket: true, wicketType: "bowled" }), "Batter is out to Bowler (bowled).");
+  assert.equal(buildFallbackCommentary({ ...ball, totalRuns: 2, runs: 0, extras: 2, extraType: "wide" }), "Bowler delivers a wide; the ball adds 2 runs.");
 });

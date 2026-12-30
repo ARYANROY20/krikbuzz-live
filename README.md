@@ -6,16 +6,18 @@ Krikbuzz Live is a live cricket match centre. The React client reads persisted m
 
 - Match selector, live score and over view, innings scorecard, and match statistics.
 - Persisted ball history with a WebSocket feed, automatic reconnect, and sequence replay after a gap or reconnect.
-- Gemini generated delivery commentary saved separately from ball records and delivered as it becomes available.
+- Gemini delivery commentary with a persisted, data-only fallback line for every committed ball.
+- Three stored innings highlights generated once per completed innings, with a data-only fallback.
 - Fan account signup and login, moderated match chat, and cycle scoped chat history.
 - Over run bucket predictions, per user prediction lookup, scoring, and a match leaderboard.
+- Predictions on an innings-ending partial over are scored from every delivery in that over, including extras; the final partial over is bucketed by its total runs.
 - Ask the Match answers based on a bounded context assembled from persisted match and delivery data.
 - T20, ODI, and Test innings models and result processing.
 
 ## Technology
 
 - Frontend: React 19, Vite 8, Tailwind CSS 4, and Lucide React.
-- Backend: Node.js ES modules, Express 5, Socket.IO is not used for the feed; the feed uses the `ws` WebSocket package.
+- Backend: Node.js ES modules, Express 5, and the `ws` WebSocket package.
 - Data: MongoDB with Mongoose.
 - Identity: bcryptjs password hashing and seven day JSON Web Tokens.
 - AI: Google Gemini Developer API through `@google/genai`.
@@ -43,6 +45,8 @@ Prerequisites: a Node.js version compatible with the installed Vite 8 toolchain,
 4. Create `client/.env.local` from [`client/.env.example`](client/.env.example) and set `VITE_API_BASE_URL=http://localhost:5000`.
 5. Start the backend and frontend in separate terminals using the commands below.
 
+The browser keeps its seven-day JWT in `sessionStorage`, checks expiry after a refresh, and clears the session after an authenticated request returns 401.
+
 Do not commit local environment files. `VITE_API_BASE_URL` is public browser configuration and must never contain a database URI, JWT secret, or AI key.
 
 ### Environment variables
@@ -53,7 +57,7 @@ Do not commit local environment files. `VITE_API_BASE_URL` is public browser con
 | `MONGODB_URI` | Backend | MongoDB connection string. Required in production. |
 | `JWT_SECRET` | Backend | Signs and verifies account tokens. Required in production. |
 | `CLIENT_URL` | Backend | Allowed browser origin for CORS and production WebSocket origin checks. Required in production. |
-| `DEMO_SIMULATOR_ENABLED` | Backend | Only the literal value `true` enables automatic startup of the `demo` simulator. Otherwise it remains off. |
+| `DEMO_SIMULATOR_ENABLED` | Backend | Set to `true` to automatically start the looping `demo` simulator. |
 | `GEMINI_API_KEY` | Backend | Server side Gemini Developer API key. Required for successful Gemini requests, but not for server startup. |
 | `GEMINI_MODEL` | Backend | Gemini model name; defaults in code to `gemini-3.5-flash-lite`. |
 | `VITE_API_BASE_URL` | Frontend | Public backend base URL used to derive REST and WebSocket URLs. In local development, the client falls back to localhost when unset; production builds show a configuration error if missing. |
@@ -81,7 +85,7 @@ The API routes are mounted in `server/routes`: `GET /api/health`; `POST /api/aut
 
 ### Seed data and test accounts
 
-`node seed/seedDemoMatch.js` from `server` can create a `demo` India vs Australia T20 match if one does not already exist. It requires a configured MongoDB connection and writes to that database. It does not create a user account.
+`node seed/seedDemoMatch.js` from `server` can create a `demo` India vs Australia T20 match if one does not already exist. It requires a configured MongoDB connection and writes to that database. It does not create a user account. Set `DEMO_SIMULATOR_ENABLED=true` on Render to run the simulator automatically; it produces a ball about every two seconds and starts a new cycle without deleting balls or resetting the global sequence.
 
 ### Test login
 
@@ -91,7 +95,7 @@ Use this pre-created fan account to evaluate authenticated fan features:
 - **Password:** `Krikbuzz@123`
 - **Role:** `fan`
 
-Fan accounts can also be created through the app's signup flow or `POST /api/auth/signup`; signup requires a name, email, and password of at least eight characters. There is no public admin signup. The protected simulator endpoint requires an existing user whose database role is `admin`; the repository does not provision one.
+Fan accounts can also be created through the app's signup flow or `POST /api/auth/signup`; signup requires a name, email, and password of at least eight characters. There is no public admin signup. The protected simulator endpoint requires an existing user whose database role is `admin`. An operator can promote an account by email with `node seed/promoteUserToAdmin.js user@example.com --apply` after selecting a non-production `MONGODB_URI`; this script was not run as part of review.
 
 ## Tests and verification
 
@@ -123,12 +127,18 @@ npm run test:deployment-safety
 npm run test:seed-demo-match
 npm run test:ask-rate-limit
 npm run test:websocket-reliability
+npm run test:auth
+npm run test:summary
+npm run test:ball-cycle-history
+node --test seed/testSimulatorRealism.js seed/testPredictionSettlement.js
 node --test seed/testBackendRules.js seed/testInningsCompletion.js seed/testCommentarySimulator.js
 ```
 
+The long-running cycle and 50-client contract test requires a dedicated replica-set test database whose database name contains `test`. Set `TEST_MONGODB_URI` to that database and run `npm run test:contract-e2e` from `server`; the script refuses to use `MONGODB_URI` or a database name containing `prod`.
+
 Observed: all commands passed. The npm suites reported 20, 16, 8, 8, 4, 5, 6, 5, 4, and 3 tests respectively. The final direct command reported 9 tests. `testCommentarySimulator.js` is already included in `test:commentary`, so those two test cases ran twice. The distinct backend test count across these runs was 86, all passing.
 
-The database-backed scripts `npm run test:integration`, `npm run test:simulator`, and `node seed/testBallEngine.js` were not run: they require a configured MongoDB instance and can write test/demo records. `seed/testWebSocketLatency.js` and `seed/testWebSocketLoad.js` are manual scripts that expect a running local server and match; they are not package test commands and were not run. No live Atlas, Render, Vercel, or Gemini request was verified here.
+The database-backed scripts `npm run test:integration`, `npm run test:simulator`, and `node seed/testBallEngine.js` were not run: they require a configured MongoDB instance and can write test/demo records. The requested two-cycle/50-client contract test was not run because no explicitly designated test database was supplied. `seed/testWebSocketLatency.js` and `seed/testWebSocketLoad.js` are manual scripts that expect a running local server and match; they were not run. No live Atlas, Render, Vercel, or Gemini request was verified here.
 
 ## Feature status
 
@@ -147,7 +157,9 @@ The database-backed scripts `npm run test:integration`, `npm run test:simulator`
 
 The backend's shared Gemini service uses `GEMINI_API_KEY` and optional `GEMINI_MODEL` for three functions:
 
-- **Commentary:** after a delivery is committed, the service sends that delivery's structured details to Gemini for one short line. Output is validated, persisted in `Commentary`, and broadcast. Commentary is asynchronous and may fail while the ball itself remains recorded and broadcast.
+- **Commentary:** after a delivery is committed, the service sends that delivery's structured details to Gemini for one short line. Output is validated, persisted in `Commentary`, and broadcast asynchronously; every ball receives a Gemini line or the data-only fallback above.
+- **Commentary fallback:** if Gemini fails or times out after 2.5 seconds, a concise line built from that ball's persisted fields is saved and broadcast.
+- **Innings summary:** when an innings completes, three highlights are generated from stored innings and delivery records and saved. A restart-safe claim prevents duplicate generation; Gemini failures use three stored-data highlights.
 - **Ask the Match:** the service builds a bounded context from persisted current match state, up to 1,200 current-cycle balls, and up to three completed cycle summaries. It sends the user's question and this context to Gemini, instructing it to rely only on supplied data. Unsupported or missing facts should be identified as insufficient data.
 - **Chat moderation:** before a submitted message is stored or broadcast, Gemini classifies it as `ALLOW` or `REJECT`. Invalid output and provider failure fail closed; messages are rejected or return a temporary unavailable response rather than being published unmoderated.
 

@@ -1,6 +1,7 @@
 import Match from "../models/Match.js";
 import Ball from "../models/Ball.js";
 import Prediction from "../models/Prediction.js";
+import MatchCycle from "../models/MatchCycle.js";
 import User from "../models/User.js";
 import mongoose from "mongoose";
 import {
@@ -138,12 +139,34 @@ export const calculatePoints = (predictedBucket, actualBucket) => {
   return Math.abs(predictedIndex - actualIndex) === 1 ? 3 : 0;
 };
 
+export const recoverPendingPredictionSettlements = async (matchId) => {
+  const pending = await Prediction.find({ matchId, isEvaluated: false }).select("cycleId innings over").lean();
+  const contexts = new Map();
+  for (const prediction of pending) {
+    const key = `${prediction.cycleId ?? 1}:${prediction.innings}:${prediction.over}`;
+    contexts.set(key, { cycleId: prediction.cycleId ?? 1, innings: prediction.innings, over: prediction.over });
+  }
+  const results = [];
+  for (const context of contexts.values()) {
+    results.push(await evaluateCompletedOver({ matchId, ...context, allowPartial: true }));
+  }
+  return results;
+};
+
+export const recoverAllPendingPredictionSettlements = async () => {
+  const matchIds = await Prediction.distinct("matchId", { isEvaluated: false });
+  const results = [];
+  for (const matchId of matchIds) results.push(...await recoverPendingPredictionSettlements(matchId));
+  return results;
+};
+
 // Evaluate predictions after an over is completed.
 export const evaluateCompletedOver = async ({
   matchId,
   cycleId,
   innings,
   over,
+  allowPartial = false,
 }) => {
   const activeMatch = cycleId === undefined
     ? await Match.findOne({ matchId }).select("cycleId").lean()
@@ -166,8 +189,17 @@ export const evaluateCompletedOver = async ({
     (ball) => !["wide", "no-ball"].includes(ball.extraType)
   ).length;
 
-  // An over is complete after six legal deliveries.
-  if (legalDeliveries < 6) {
+  let inningsComplete = false;
+  if (allowPartial && legalDeliveries < 6) {
+    const activeCycleMatch = await Match.findOne({ matchId, cycleId: evaluatedCycle }).select("innings").lean();
+    const historicalCycle = activeCycleMatch ? null : await MatchCycle.findOne({ matchId, cycleId: evaluatedCycle }).select("innings").lean();
+    const inningsState = (activeCycleMatch ?? historicalCycle)?.innings?.find((entry) => entry.inningsNumber === innings);
+    inningsComplete = inningsState?.status === "completed";
+  }
+
+  // An over is complete after six legal deliveries. A final partial over is
+  // settled when the innings ends; its score is all runs in that partial over.
+  if (legalDeliveries < 6 && !inningsComplete) {
     return {
       evaluated: false,
       message: "Over is not completed yet",
@@ -191,7 +223,7 @@ export const evaluateCompletedOver = async ({
     isEvaluated: false,
   }).lean();
 
-  // 5. Award points exactly once per prediction.
+  // Conditional updates make evaluation safe to retry after a crash.
   const operations = predictions.map((prediction) => ({
     updateOne: {
       filter: {
@@ -240,6 +272,7 @@ export const getLeaderboard = async (matchId) => {
     {
       $match: {
         matchId,
+        cycleId: match.cycleId ?? 1,
         isEvaluated: true,
       },
     },

@@ -5,7 +5,7 @@ import Match from "../models/Match.js";
 import { generateGeminiText, GeminiServiceError } from "./geminiService.js";
 import { broadcastCommentary } from "./websocket.js";
 
-const DEFAULT_TIMEOUT_MS = 10_000;
+const DEFAULT_TIMEOUT_MS = 2_500;
 const DEFAULT_MAX_CONCURRENCY = 2;
 const DEFAULT_LEASE_MS = 25_000;
 const DEFAULT_POLL_INTERVAL_MS = 2_000;
@@ -82,6 +82,16 @@ export const validateCommentaryText = (value) => {
   const words = text.split(/\s+/).filter(Boolean);
   if (words.length > MAX_COMMENTARY_WORDS) throw new CommentaryUnavailableError("invalid_model_output");
   return text;
+};
+
+export const buildFallbackCommentary = (ball) => {
+  const batter = typeof ball?.batter === "string" ? ball.batter : "The batter";
+  const bowler = typeof ball?.bowler === "string" ? ball.bowler : "the bowler";
+  const totalRuns = Number.isInteger(ball?.totalRuns) ? ball.totalRuns : (ball?.runs ?? 0) + (ball?.extras ?? 0);
+  if (ball?.isWicket) return `${batter} is out to ${bowler} (${ball.wicketType || "wicket"}).`;
+  if (["wide", "no-ball"].includes(ball?.extraType)) return `${bowler} delivers a ${ball.extraType}; the ball adds ${totalRuns} run${totalRuns === 1 ? "" : "s"}.`;
+  if (totalRuns === 0) return `${batter} is kept scoreless by ${bowler}.`;
+  return `${batter} and ${bowler}: the delivery adds ${totalRuns} run${totalRuns === 1 ? "" : "s"}.`;
 };
 
 export const generateBallCommentary = async (
@@ -283,39 +293,25 @@ export const createCommentaryWorker = ({
       }
     } catch (error) {
       const diagnostic = getCommentaryFailureDiagnostic(error);
-      const retryable = isRetryableCommentaryError(error);
-      if (retryable && job.attempts < job.maxAttempts) {
-        const exponentialDelay = baseRetryDelayMs * (2 ** Math.max(0, job.attempts - 1));
-        const cooldownFloor = diagnostic.status === 429 ? 10_000 : 0;
-        const delayMs = Math.min(Math.max(exponentialDelay, cooldownFloor), maxRetryDelayMs);
-        await jobModel.updateOne(claimFilter, {
-          $set: {
-            status: "pending",
-            nextRetryAt: new Date(now().getTime() + delayMs),
-            leaseUntil: null,
-            lastError: diagnostic,
-          },
-        });
-      } else {
-        const failureUpdate = await jobModel.updateOne(claimFilter, {
-          $set: {
-            status: "failed",
-            leaseUntil: null,
-            lastError: diagnostic,
-          },
-        });
-        if (failureUpdate?.matchedCount !== 0) {
-          try {
-            logger.error?.("Commentary job failed permanently:", {
-              matchId: job.matchId,
-              cycleId: job.cycleId,
-              seq: job.seq,
-              attempts: job.attempts,
-              ...diagnostic,
-            });
-          } catch {
-            // Logging must never create an unhandled rejection.
-          }
+      const fallback = buildFallbackCommentary(ballPayload);
+      let savedFallback = null;
+      try {
+        const created = await commentaryModel.create({ matchId: job.matchId, cycleId: job.cycleId, seq: job.seq, text: fallback });
+        savedFallback = { text: created.text, createdAt: created.createdAt };
+      } catch (persistError) {
+        if (!isDuplicateKeyError(persistError)) throw persistError;
+      }
+      const completionUpdate = await jobModel.updateOne(claimFilter, {
+        $set: { status: "completed", completedAt: now(), leaseUntil: null, lastError: diagnostic },
+      });
+      if (savedFallback && completionUpdate?.matchedCount !== 0) {
+        const activeMatch = await matchModel.findOne({ matchId: job.matchId }).select("cycleId").lean();
+        if (activeMatch && activeMatch.cycleId === job.cycleId) {
+          broadcastGenerated(job.matchId, {
+            cycleId: job.cycleId,
+            seq: job.seq,
+            commentary: { text: savedFallback.text, createdAt: new Date(savedFallback.createdAt).toISOString() },
+          });
         }
       }
     }

@@ -17,7 +17,8 @@ import {
 import { mergeCommentaryEntries } from "./lib/commentary.js";
 import { appendBallEvents, buildMatchView, emptyBallState, getFeedConnectionLabel, getMatchStatusLabel, loadLiveMatch, replayMissedBalls, selectMatchId } from "./lib/liveMatch.js";
 import { createPredictionSubmitter, getLeaderboardState, getPredictionAccess, getPredictionContext, readLeaderboard } from "./lib/predictions.js";
-const PREFERRED_DEMO_MATCH_ID = "ca-vs-cb-t20-2026-12-27";
+import { getUserInitials, readSession, writeSession } from "./lib/session.js";
+const PREFERRED_DEMO_MATCH_ID = "demo";
 const icons = {
   pitch: "M8 3h8v18H8zM6 7h12M6 17h12",
   arrow: "M4 12h15m-6-6 6 6-6 6",
@@ -466,6 +467,7 @@ function Scorecard({ matchView, loading, error }) {
     <p className="mt-3 text-muted">{innings.extras ? <>Extras: {innings.extras.total} (Wd {innings.extras.wide}, Nb {innings.extras.noBall}, B {innings.extras.bye}, Lb {innings.extras.legBye})</> : "Extras: not available from ball history"} · Total: {innings.runs}/{innings.wickets} ({innings.overs} ov)</p>
     <h3 className={`${caps} mt-5 text-muted`}>{innings.bowlingTeam} Bowling</h3>
     {innings.bowlers.length ? <ScoreTable heads={["Bowler", "O", "M", "R", "W", "Econ"]} rows={innings.bowlers.map((bowler) => [bowler.name, bowler.overs, bowler.maidens, bowler.runs, bowler.wickets, bowler.economy.toFixed(2)])} /> : <p className="py-4 text-muted" role="status">No bowling figures recorded for this innings.</p>}
+    {innings.summaryStatus === "completed" && Array.isArray(innings.summaryHighlights) && <section className="mt-5 border-t border-line pt-4" aria-label={`Innings ${innings.inningsNumber} summary`}><h3 className={`${caps} text-muted`}>Innings highlights</h3><ol className="mt-2 list-inside list-decimal space-y-1.5 text-sm">{innings.summaryHighlights.slice(0, 3).map((highlight, index) => <li key={`${innings.inningsNumber}:${index}`}>{highlight}</li>)}</ol></section>}
   </section>)}</div>;
 }
 function Stats({ matchView }) {
@@ -497,12 +499,13 @@ const mergeChatMessages = (current, incoming) => {
   ).slice(-50);
 };
 
-function FanChat({ matchId, session, onSessionChange }) {
+function FanChat({ matchId, lastSeq = 0, session, onSessionChange }) {
   const [text, setText] = useState("");
   const [messages, setMessages] = useState([]);
   const socketRef = useRef(null);
   const [cycleId, setCycleId] = useState(null);
   const cycleRef = useRef(null);
+  const lastSeqRef = useRef(Number.isSafeInteger(lastSeq) && lastSeq >= 0 ? lastSeq : 0);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [connection, setConnection] = useState("connecting");
   const [chatError, setChatError] = useState("");
@@ -513,6 +516,10 @@ function FanChat({ matchId, session, onSessionChange }) {
   const [authPassword, setAuthPassword] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState("");
+
+  useEffect(() => {
+    if (Number.isSafeInteger(lastSeq) && lastSeq > lastSeqRef.current) lastSeqRef.current = lastSeq;
+  }, [lastSeq]);
 
   useEffect(() => {
     if (!matchId) return undefined;
@@ -547,7 +554,7 @@ function FanChat({ matchId, session, onSessionChange }) {
         return;
       }
       setConnection("connecting");
-      socket = new WebSocket(createChatWebSocketUrl(matchId, cycleRef.current));
+      socket = new WebSocket(createChatWebSocketUrl(matchId, cycleRef.current, lastSeqRef.current));
       socketRef.current = socket;
       socket.onopen = () => { if (!disposed) setConnection("connected"); };
       socket.onmessage = (event) => {
@@ -566,7 +573,9 @@ function FanChat({ matchId, session, onSessionChange }) {
             setMessages((current) => mergeChatMessages(current, [payload.message]));
           }
         } else if (payload.type === "ball" && cycleRef.current !== null
-          && Number(payload.ball?.cycleId) > Number(cycleRef.current)) {
+          && Number.isSafeInteger(payload.seq)) {
+          lastSeqRef.current = Math.max(lastSeqRef.current, payload.seq);
+          if (Number(payload.ball?.cycleId) <= Number(cycleRef.current)) return;
           const nextCycle = Number(payload.ball.cycleId);
           cycleRef.current = nextCycle;
           setCycleId(nextCycle);
@@ -675,7 +684,13 @@ function App() {
   const matchView = useMemo(() => buildMatchView(selectedMatch, liveState.balls), [selectedMatch, liveState.balls]);
   const liveLoading = Boolean(selectedMatchId) && (liveState.matchId !== selectedMatchId || liveState.loading);
   const liveConnection = matchesLoading ? "connecting" : !selectedMatchId ? "disconnected" : liveState.matchId === selectedMatchId ? liveState.connection : "connecting";
-  const [chatSession, setChatSession] = useState(null);
+  const [chatSession, setChatSession] = useState(() => readSession());
+  useEffect(() => { writeSession(chatSession); }, [chatSession]);
+  useEffect(() => {
+    const expireSession = () => setChatSession(null);
+    window.addEventListener("krikbuzz:session-expired", expireSession);
+    return () => window.removeEventListener("krikbuzz:session-expired", expireSession);
+  }, []);
   const [leaderboardRefreshVersion, setLeaderboardRefreshVersion] = useState(0);
   const [modal, setModal] = useState("matches");
   const dialog = useRef(null);
@@ -875,9 +890,9 @@ function App() {
         </nav>
         <div className="col-start-2 row-start-1 flex items-center justify-end gap-1.5 justify-self-end lg:col-start-3">
         <details className="relative" onToggle={(e) => { if (e.currentTarget.open) setMenuOpen(false); }}>
-          <summary aria-label="Profile and demo settings" className="flex min-h-11 min-w-11 cursor-pointer list-none items-center justify-end gap-1 sm:gap-1.5"><span className="grid size-8 place-items-center rounded-full border border-line bg-raised text-xs font-bold">JD</span><Icon name="down" size={14} className="text-muted" /></summary>
+          <summary aria-label="Profile and demo settings" className="flex min-h-11 min-w-11 cursor-pointer list-none items-center justify-end gap-1 sm:gap-1.5"><span className="grid size-8 place-items-center rounded-full border border-line bg-raised text-xs font-bold">{getUserInitials(chatSession?.user?.name)}</span><Icon name="down" size={14} className="text-muted" /></summary>
           <div className={`${card} absolute right-0 z-20 w-56 max-w-[calc(100vw-2rem)] p-3 shadow-xl`}>
-            <strong>Jamie D.</strong><p className="mt-1 text-muted">Match centre demo</p>
+            <strong>{chatSession?.user?.name ?? "Guest"}</strong><p className="mt-1 text-muted">Match centre demo</p>
           <button className="mt-2 min-h-11 w-full border-t border-line text-left hover:text-lime" onClick={(e) => {
     open("chat");
     e.currentTarget.closest("details")?.removeAttribute("open");
@@ -926,7 +941,7 @@ function App() {
       {modal === "scorecard" && <Scorecard matchView={matchView} loading={matchesLoading || (!matchesError && liveLoading)} error={matchesError || liveState.error} />}
       {modal === "stats" && <Stats matchView={matchView} />}
       {modal === "leaderboard" && <Leaderboard matchId={selectedMatchId} refreshKey={leaderboardRefreshVersion} full />}
-      {modal === "chat" && <FanChat matchId={selectedMatchId} session={chatSession} onSessionChange={setChatSession} />}
+      {modal === "chat" && <FanChat matchId={selectedMatchId} lastSeq={Math.max(liveState.lastSeq, selectedMatch?.lastSeq ?? 0)} session={chatSession} onSessionChange={setChatSession} />}
     </dialog>
   </>;
 }
