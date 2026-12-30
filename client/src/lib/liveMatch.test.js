@@ -116,7 +116,7 @@ test("persisted ball events update score, wickets, extras, rates, over labels, a
   assert.equal(view.currentInnings.overs, "0.1");
   assert.equal(view.currentInnings.runRate, 42);
   assert.deepEqual(view.currentInnings.extras, { total: 2, wide: 1, noBall: 1, bye: 0, legBye: 0 });
-  assert.deepEqual(view.latestBalls.map(({ label, outcome }) => [label, outcome]), [["1.1", "1"], ["1.1", "4"], ["1.2", "W"]]);
+  assert.deepEqual(view.latestBalls.map(({ label, outcome }) => [label, outcome]), [["0.1", "1"], ["0.1", "4"], ["0.2", "W"]]);
   assert.equal(view.innings[0].runs, 200);
   assert.equal(view.teamScores.find((team) => team.name === "India").score.runs, 7);
 });
