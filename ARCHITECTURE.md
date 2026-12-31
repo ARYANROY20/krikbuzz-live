@@ -1,6 +1,6 @@
 # Krikbuzz Live architecture
 
-This document describes the implementation in this repository and records the production observations listed under [Production deployment observations](#production-deployment-observations). It does not claim that the simulator is running.
+This document describes the implementation in this repository and records the production observations listed under [Production deployment observations](#production-deployment-observations). 
 
 ## System diagram
 
@@ -28,7 +28,7 @@ flowchart LR
   API -->|moderation request| Gemini
 ```
 
-The Express app and WebSocket server share one Node HTTP server. `server/server.js` connects MongoDB before creating that server, starts the commentary worker, and optionally starts the `demo` simulator only when `DEMO_SIMULATOR_ENABLED=true`. The simulator defaults to a two-second interval and repairs stuck `demo` state by advancing the cycle while preserving every ball and the global sequence.
+The Express app and WebSocket server share one Node HTTP server. `server/server.js` connects MongoDB before creating that server, starts the commentary worker, and optionally starts the `demo` simulator only when `DEMO_SIMULATOR_ENABLED=true`. The simulator defaults to a two-second interval and repairs stuck `demo` state by advancing the cycle while keeping the global sequence. After a new `demo` cycle starts, balls, commentary and jobs older than the previous cycle are deleted.
 
 ## Frontend/backend communication
 
@@ -71,7 +71,7 @@ The schemas live in `server/models`:
 
 Predictions for a final partial over are settled at innings completion using all stored deliveries in that over, including extras. Points use the normal run buckets (`0-5`, `6-10`, `11+`). Updates filter on `isEvaluated: false`; startup and simulator recovery revisit unsettled predictions so a crash cannot score one twice or leave an ended innings pending. The leaderboard filters to the active `cycleId`.
 
-`Ball`, `CommentaryJob`, and `Commentary` share match/cycle/sequence identity but use string match IDs rather than MongoDB foreign keys. `MatchCycle` preserves completed cycle summaries while the active match document advances. Chat history is cycle scoped; ball sequence remains global across cycles so replay can resume by `since` alone.
+`Ball`, `CommentaryJob`, and `Commentary` share match/cycle/sequence identity but use string match IDs rather than MongoDB foreign keys. `MatchCycle` preserves completed cycle summaries (`demo` delivery records are kept for two cycles only) while the active match document advances. Chat history is cycle scoped; ball sequence remains global across cycles so replay can resume by `since` alone.
 
 ## Ball processing and WebSocket events
 
@@ -89,7 +89,7 @@ The `CommentaryJob` outbox record is created in the same database transaction as
 
 The worker atomically claims the oldest due pending job, or a processing job whose lease expired. Claiming sets `processing`, assigns a 25 second lease and worker ID, and increments `attempts`. It generates from the saved delivery snapshot, validates the response (single line, at most 280 characters and 40 words), and inserts the unique `Commentary` record. On Gemini failure, it saves the data-only fallback and marks the job completed. Safe diagnostic categories/status/request IDs are stored without raw provider error text. Expired leases allow a later worker/process to recover jobs abandoned by a crash. Shutdown stops polling and waits up to four seconds for in-flight work before reporting a remaining count; a still-processing job can be recovered after its lease expires.
 
-Commentary is asynchronous and does not block ball persistence or broadcast. Gemini has a 2.5 second request timeout; on provider failure or timeout, the worker persists and broadcasts a concise template built only from the committed delivery snapshot. The unique `(matchId, cycleId, seq)` key makes the fallback race safe.
+Commentary is asynchronous and does not block ball persistence or broadcast. Gemini has a 12 second request timeout. Commentary and summaries share a persisted budget (8 calls per minute, 350 per day by default, with a 60 second pause after a 429). On provider failure, timeout, or an exhausted budget, the worker persists and broadcasts a concise template built only from the committed delivery snapshot. The unique `(matchId, cycleId, seq)` key makes the fallback race safe.
 
 ## Innings summaries
 
@@ -116,7 +116,7 @@ Signup hashes a password with bcryptjs and issues a JWT that expires in seven da
 - Ball replay uses a global per-match sequence across cycles. Commentary and chat remain cycle scoped. The WebSocket server and rate limiters are process local, so the deployment guide recommends one backend instance.
 - The optional simulator is disabled unless explicitly enabled. On Render's documented Free Web Service tier, a service can spin down after 15 minutes without qualifying inbound activity and can take about a minute to wake. A simulator running only in process memory can stop during sleep/restart; this tier does not guarantee an always-running match. Browser reconnect and persisted ball replay help clients recover after wake.
 - Gemini free-tier access and quotas vary by model and project. Rate limits or quota exhaustion can interrupt AI features. Backend errors are normalized and chat moderation fails closed. Commentary always falls back to a stored delivery-only line after provider failure.
-- The deployment uses Vercel for the frontend and Render for the backend. Render's dashboard reports **Live** and Vercel's dashboard reports **Ready**. The frontend loads and displays **LiveFeed Connected**; match data and Ask the Match were observed working. New per-ball AI commentary generation has not yet been verified in production. These observations do not establish that the simulator is running.
+- The deployment uses Vercel for the frontend and Render for the backend.
 
 ## Production deployment observations
 
@@ -125,6 +125,5 @@ Signup hashes a password with bcryptjs and issues a JWT that expires in seven da
 - Health endpoint: [https://krikbuzz-live-api-c63l.onrender.com/api/health](https://krikbuzz-live-api-c63l.onrender.com/api/health)
 - Render dashboard status: **Live**.
 - Vercel dashboard status: **Ready**.
-- The frontend loads and displays **LiveFeed Connected**. Match data and Ask the Match were observed working.
-- New per-ball AI commentary generation has **not** yet been verified in production.
-- No claim is made that the simulator is running.
+- The frontend loads, match data and Ask the Match have worked, and Render logs have shown the simulator running.
+- AI commentary has been observed; on the free quota many balls use the template fallback.

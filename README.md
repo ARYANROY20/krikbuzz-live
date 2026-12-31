@@ -1,6 +1,6 @@
 # Krikbuzz Live
 
-Krikbuzz Live is a live cricket match centre. The React client reads persisted match state and follows delivery, commentary, and chat updates from an Express service backed by MongoDB. A protected simulator can generate match deliveries; this documentation does not claim that the simulator is running.
+Krikbuzz Live is a live cricket match centre. The React client reads persisted match state and follows delivery, commentary, and chat updates from an Express service backed by MongoDB. A simulator generates match deliveries for the looping `demo` match when enabled.
 
 ## Features
 
@@ -13,6 +13,9 @@ Krikbuzz Live is a live cricket match centre. The React client reads persisted m
 - Predictions on an innings-ending partial over are scored from every delivery in that over, including extras; the final partial over is bucketed by its total runs.
 - Ask the Match answers based on a bounded context assembled from persisted match and delivery data.
 - T20, ODI, and Test innings models and result processing.
+- Current partnership, and a second-innings win probability estimate (a hand-written formula, not a trained model).
+- Demo retention: only the current and previous `demo` cycles keep their balls and commentary.
+- A persisted Gemini call budget for commentary and innings summaries.
 
 ## Technology
 
@@ -60,6 +63,8 @@ Do not commit local environment files. `VITE_API_BASE_URL` is public browser con
 | `DEMO_SIMULATOR_ENABLED` | Backend | Set to `true` to automatically start the looping `demo` simulator. |
 | `GEMINI_API_KEY` | Backend | Server side Gemini Developer API key. Required for successful Gemini requests, but not for server startup. |
 | `GEMINI_MODEL` | Backend | Gemini model name; defaults in code to `gemini-3.5-flash-lite`. |
+| `COMMENTARY_MAX_RPM` | Backend | Gemini calls per minute for commentary and summaries; default `8`. |
+| `COMMENTARY_MAX_PER_DAY` | Backend | Gemini calls per day for commentary and summaries; default `350`. |
 | `VITE_API_BASE_URL` | Frontend | Public backend base URL used to derive REST and WebSocket URLs. In local development, the client falls back to localhost when unset; production builds show a configuration error if missing. |
 | `NODE_ENV` | Backend/runtime | When `production`, startup requires `MONGODB_URI`, `JWT_SECRET`, and `CLIENT_URL`, and production origin checks apply. |
 
@@ -85,7 +90,7 @@ The API routes are mounted in `server/routes`: `GET /api/health`; `POST /api/aut
 
 ### Seed data and test accounts
 
-`node seed/seedDemoMatch.js` from `server` can create a `demo` India vs Australia T20 match if one does not already exist. It requires a configured MongoDB connection and writes to that database. It does not create a user account. Set `DEMO_SIMULATOR_ENABLED=true` on Render to run the simulator automatically; it produces a ball about every two seconds and starts a new cycle without deleting balls or resetting the global sequence.
+`node seed/seedDemoMatch.js` from `server` can create a `demo` India vs Australia T20 match if one does not already exist. It requires a configured MongoDB connection and writes to that database. It does not create a user account. Set `DEMO_SIMULATOR_ENABLED=true` on Render to run the simulator automatically; it produces a ball about every two seconds and starts a new cycle without resetting the global sequence. Balls and commentary older than the previous `demo` cycle are deleted.
 
 ### Test login
 
@@ -99,46 +104,11 @@ Fan accounts can also be created through the app's signup flow or `POST /api/aut
 
 ## Tests and verification
 
-Commands declared by the packages are listed below. The recorded results in this README are from runs against the current checkout; they are not a production deployment certification.
+Frontend, from `client`: `npm run test:chat`, `test:m6`, `test:live-match`, `test:predictions`, `npm run lint`, `npm run build`.
 
-Frontend, from `client`:
+Backend, from `server`: run each `test:*` script in `package.json`. Database-backed tests need a dedicated replica-set database whose name contains `test`, set in `TEST_MONGODB_URI` (the integration and simulator tests also read `MONGODB_URI`; point it at the same test database). Never use production.
 
-```sh
-npm run test:chat
-npm run test:m6
-npm run test:live-match
-npm run test:predictions
-npm run lint
-npm run build
-```
-
-Observed: each command passed. `test:chat` ran 7 tests, `test:m6` ran 8, `test:live-match` ran 12, and `test:predictions` ran 8. `lint` completed with no reported errors; `build` completed successfully. `test:chat` tests are included again in `test:m6`.
-
-Backend, from `server`:
-
-```sh
-npm run test:chat
-npm run test:commentary
-npm run test:ask
-npm run test:gemini
-npm run test:admin-simulator
-npm run test:prediction-read
-npm run test:deployment-safety
-npm run test:seed-demo-match
-npm run test:ask-rate-limit
-npm run test:websocket-reliability
-npm run test:auth
-npm run test:summary
-npm run test:ball-cycle-history
-node --test seed/testSimulatorRealism.js seed/testPredictionSettlement.js
-node --test seed/testBackendRules.js seed/testInningsCompletion.js seed/testCommentarySimulator.js
-```
-
-The long-running cycle and 50-client contract test requires a dedicated replica-set test database whose database name contains `test`. Set `TEST_MONGODB_URI` to that database and run `npm run test:contract-e2e` from `server`; the script refuses to use `MONGODB_URI` or a database name containing `prod`.
-
-Observed: all commands passed. The npm suites reported 20, 16, 8, 8, 4, 5, 6, 5, 4, and 3 tests respectively. The final direct command reported 9 tests. `testCommentarySimulator.js` is already included in `test:commentary`, so those two test cases ran twice. The distinct backend test count across these runs was 86, all passing.
-
-The database-backed scripts `npm run test:integration`, `npm run test:simulator`, and `node seed/testBallEngine.js` were not run: they require a configured MongoDB instance and can write test/demo records. The requested two-cycle/50-client contract test was not run because no explicitly designated test database was supplied. `seed/testWebSocketLatency.js` and `seed/testWebSocketLoad.js` are manual scripts that expect a running local server and match; they were not run. No live Atlas, Render, Vercel, or Gemini request was verified here.
+Last run on 31 December 2026 (commit `b35cd62`) against a local database: all scripts, lint and build passed. This includes two full match cycles with 50 local WebSocket clients receiving each checked ball within 1 second. Gemini is mocked in tests, and local timing does not measure the deployed service.
 
 ## Feature status
 
@@ -149,7 +119,7 @@ The database-backed scripts `npm run test:integration`, `npm run test:simulator`
 | Predictions and leaderboard | Yes | Yes, frontend prediction and backend prediction read/rules tests | No |
 | Login/signup and protected actions | Yes | Yes, chat and simulator authorization tests | No |
 | Fan chat and Gemini moderation | Yes | Yes, mocked/service and WebSocket tests | No live Gemini check |
-| Gemini commentary and durable jobs | Yes | Yes, worker persistence/retry/recovery behavior with test doubles | Per-ball AI commentary generation has not yet been verified in production |
+| Gemini commentary and durable jobs | Yes | Yes, with test doubles | AI lines observed; on the free quota many balls use the template fallback |
 | Ask the Match | Yes | Yes, service/controller tests | Yes: observed working in production |
 | Public deployment | Deployment instructions exist in [`DEPLOYMENT.md`](DEPLOYMENT.md) | Not applicable | Render dashboard reports **Live**; Vercel dashboard reports **Ready** |
 
@@ -157,8 +127,8 @@ The database-backed scripts `npm run test:integration`, `npm run test:simulator`
 
 The backend's shared Gemini service uses `GEMINI_API_KEY` and optional `GEMINI_MODEL` for three functions:
 
-- **Commentary:** after a delivery is committed, the service sends that delivery's structured details to Gemini for one short line. Output is validated, persisted in `Commentary`, and broadcast asynchronously; every ball receives a Gemini line or the data-only fallback above.
-- **Commentary fallback:** if Gemini fails or times out after 2.5 seconds, a concise line built from that ball's persisted fields is saved and broadcast.
+- **Commentary:** after a delivery is committed, the service sends that delivery's structured details to Gemini for one short line. Output is validated, persisted in `Commentary`, and broadcast asynchronously; every ball receives a Gemini line or the data-only fallback. On the free tier, most balls can receive the fallback.
+- **Commentary fallback:** if Gemini fails, times out after 12 seconds, or the call budget is used up, a concise line built from that ball's persisted fields is saved and broadcast.
 - **Innings summary:** when an innings completes, three highlights are generated from stored innings and delivery records and saved. A restart-safe claim prevents duplicate generation; Gemini failures use three stored-data highlights.
 - **Ask the Match:** the service builds a bounded context from persisted current match state, up to 1,200 current-cycle balls, and up to three completed cycle summaries. It sends the user's question and this context to Gemini, instructing it to rely only on supplied data. Unsupported or missing facts should be identified as insufficient data.
 - **Chat moderation:** before a submitted message is stored or broadcast, Gemini classifies it as `ALLOW` or `REJECT`. Invalid output and provider failure fail closed; messages are rejected or return a temporary unavailable response rather than being published unmoderated.
@@ -173,6 +143,6 @@ These are Gemini generated outputs, not independent scorekeeping. AI behavior de
 - Backend: [https://krikbuzz-live-api-c63l.onrender.com](https://krikbuzz-live-api-c63l.onrender.com)
 - Health endpoint: [https://krikbuzz-live-api-c63l.onrender.com/api/health](https://krikbuzz-live-api-c63l.onrender.com/api/health)
 
-Production observations: the Render dashboard reports **Live**, the Vercel dashboard reports **Ready**, the frontend loads and displays **LiveFeed Connected**, and match data plus Ask the Match were observed working. New per-ball AI commentary generation has not yet been verified in production. These observations do not establish that the simulator is running.
+Production observations: the frontend loads, match data and Ask the Match have worked, and Render logs have shown the simulator running. Availability depends on the simulator setting, Render sleep, and Gemini quota.
 
 The deployment guide documents Render Free Web Service spin down after 15 minutes without qualifying inbound activity and a wake delay that can take about a minute. It also notes that Gemini quotas depend on the model and project and may limit AI calls.
