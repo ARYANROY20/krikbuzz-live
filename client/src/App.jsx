@@ -267,7 +267,7 @@ function MatchPulse({ open, matchView }) {
     <dl className="divide-y divide-line border-y border-line">
       {["Current run rate", "Required run rate", "Target"].map((label, i) => <div className="flex items-center justify-between gap-2 py-2.5" key={label}><dt className="min-w-0 text-muted">{label}</dt><dd className={`shrink-0 font-display text-3xl leading-none font-bold tabular-nums ${i === 1 ? "text-gold" : ""}`}>{values[i]}</dd></div>)}
     </dl>
-    <p className="mt-4 text-sm text-muted">Win probability and current partnership are not included in persisted match data.</p>
+    <p className="mt-4 text-sm text-muted">Current partnership: {matchView?.partnership ? `${matchView.partnership.runs} runs off ${matchView.partnership.balls} balls` : "—"}</p>
     <button className="mt-3 flex min-h-11 items-center gap-2 font-semibold hover:text-lime" onClick={open}>Explore run progression <Icon name="arrow" size={16} /></button>
   </section>;
 }function Insight({ matchId }) {

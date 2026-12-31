@@ -199,6 +199,14 @@ export const buildMatchView = (match, allBalls = []) => {
   const latestBalls = currentInnings
     ? balls.filter((ball) => ball.innings === currentInnings.inningsNumber).slice(-6)
     : [];
+    const inningsBalls = currentInnings
+  ? balls.filter((ball) => ball.innings === currentInnings.inningsNumber)
+  : [];
+const stand = inningsBalls.slice(inningsBalls.findLastIndex((ball) => ball.isWicket) + 1);
+const partnership = {
+  runs: stand.reduce((total, ball) => total + ball.totalRuns, 0),
+  balls: stand.filter((ball) => !["wide", "no-ball"].includes(ball.extraType)).length,
+};
   const teamScores = [match.teamA, match.teamB].filter(Boolean).map((team) => {
     const teamInnings = innings.filter((item) => item.battingTeam === team.name);
     const latest = teamInnings.at(-1);
