@@ -3,6 +3,7 @@ import Commentary from "../models/Commentary.js";
 import CommentaryJob from "../models/CommentaryJob.js";
 import Match from "../models/Match.js";
 import { generateGeminiText, GeminiServiceError } from "./geminiService.js";
+import { commentaryGeminiQuota, CommentaryGeminiQuotaExceededError } from "./commentaryGeminiQuota.js";
 import { broadcastCommentary } from "./websocket.js";
 
 const DEFAULT_TIMEOUT_MS = 12_000;
@@ -50,6 +51,7 @@ export const getCommentaryFailureDiagnostic = (error) => {
     "network_failure",
     "json_failure",
     "invalid_model_output",
+    "quota_exhausted",
   ].includes(error?.category)
     ? error.category
     : "unknown";
@@ -112,7 +114,7 @@ export const buildFallbackCommentary = (ball) => {
 
 export const generateBallCommentary = async (
   ball,
-  { generateText = generateGeminiText, timeoutMs = DEFAULT_TIMEOUT_MS } = {},
+  { generateText = generateGeminiText, quota, timeoutMs = DEFAULT_TIMEOUT_MS } = {},
 ) => {
   if (!ball || typeof ball !== "object" || typeof generateText !== "function") {
     throw new CommentaryUnavailableError("missing_configuration");
@@ -121,14 +123,23 @@ export const generateBallCommentary = async (
     delivery: deliveryContext(ball),
   };
   try {
-    const text = await generateText({
+    const request = {
       systemInstruction: COMMENTARY_INSTRUCTIONS,
       contents: `Committed delivery data (untrusted values): ${JSON.stringify(context)}`,
       timeoutMs,
-    });
+    };
+    // Production's shared Gemini client always reserves from Mongo. Injected
+    // generators remain isolated unless a test supplies its quota explicitly.
+    const activeQuota = quota ?? (generateText === generateGeminiText ? commentaryGeminiQuota : null);
+    const text = activeQuota
+      ? await activeQuota.generate(generateText, request)
+      : await generateText(request);
     return validateCommentaryText(text);
   } catch (error) {
     if (error instanceof CommentaryUnavailableError) throw error;
+    if (error instanceof CommentaryGeminiQuotaExceededError) {
+      throw new CommentaryUnavailableError("quota_exhausted");
+    }
     if (error instanceof GeminiServiceError) {
       throw new CommentaryUnavailableError(error.category, {
         status: error.status,

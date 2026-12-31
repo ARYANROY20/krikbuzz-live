@@ -10,7 +10,7 @@ Create one Render **Web Service** from this repository:
 - Runtime: Node
 - Build command: `npm install` (there is no backend compile step)
 - Start command: `npm start`
-- Use one backend instance. WebSocket subscribers and request limit counters are in process memory and are not shared between instances.
+- Use one backend instance. WebSocket subscribers and unrelated in-process request counters are not shared between instances. The commentary/summary Gemini budget is stored in MongoDB and shared by backend instances.
 - Render supplies `PORT`; the server listens on it.
 
 Set these environment variables in the Render service dashboard:
@@ -23,6 +23,8 @@ Set these environment variables in the Render service dashboard:
 | `CLIENT_URL` | Exact Vercel site origin, with no path, for example `https://your-project.vercel.app` |
 | `GEMINI_API_KEY` | Gemini Developer API key from Google AI Studio; keep it in Render secrets |
 | `GEMINI_MODEL` | Model available to the project's Gemini API tier, for example `gemini-3.5-flash-lite` |
+| `COMMENTARY_MAX_RPM` | Shared maximum Gemini calls per minute for ball commentary and innings summaries; defaults to `8` |
+| `COMMENTARY_MAX_PER_DAY` | Shared maximum Gemini calls per day for ball commentary and innings summaries; defaults to `350`, resetting at midnight America/Los_Angeles |
 | `DEMO_SIMULATOR_ENABLED` | `true` to automatically run the looping `demo` simulator |
 
 Do not set API secrets in Vercel. Production startup refuses to run if `MONGODB_URI`, `JWT_SECRET`, or `CLIENT_URL` is missing. CORS and browser WebSocket connections accept only the configured `CLIENT_URL`; command-line/non-browser WebSocket clients with no `Origin` remain supported.
@@ -70,6 +72,7 @@ The models declare these indexes (MongoDB also creates the standard `_id_` index
 | `predictions` | `{ matchId: 1 }` | Match filtering |
 | `predictions` | `{ matchId: 1, cycleId: 1, userId: 1, innings: 1, over: 1 }`, unique | One user prediction per over and cycle |
 | `commentaries` | `{ matchId: 1, cycleId: 1, seq: 1 }`, unique | One commentary record per delivery and cycle |
+| `commentarygeminiusages` | `{ scope: 1 }`, unique | Persistent shared commentary/summary Gemini minute and day counters |
 | `chats` | `{ matchId: 1, cycleId: 1, createdAt: -1, _id: -1 }` | Cycle-scoped chronological history |
 | `chats` | `{ matchId: 1 }` | Match filtering |
 
@@ -113,7 +116,7 @@ There is no public simulator control route. The API does not currently expose a 
 
 ## AI usage
 
-The backend uses the Gemini Developer API through the server-side `GEMINI_API_KEY`; do not add the key to Vercel or frontend variables. `GEMINI_MODEL` selects one model for commentary, Ask AI, and moderation. Gemini free-tier access is model- and project-specific and has finite request and token quotas. Commentary requests are limited to wickets, boundaries, score milestones, and completed overs; every committed ball is still broadcast. Ask AI and moderated fan chat call Gemini when used. This deployment does not enable paid billing or configure Vertex AI. Google states that free-tier prompts and responses may be used to improve its products, so avoid sending private or sensitive content under that tier; check Google's current pricing and data terms before enabling AI traffic.
+The backend uses the Gemini Developer API through the server-side `GEMINI_API_KEY`; do not add the key to Vercel or frontend variables. `GEMINI_MODEL` selects one model for commentary, Ask AI, and moderation. Gemini free-tier access is model- and project-specific and has finite request and token quotas. Ball commentary and innings summaries share a MongoDB-backed cap of 8 requests per minute and 350 per Los Angeles calendar day by default. After Gemini returns HTTP 429, those two features pause Gemini requests for 60 seconds and immediately persist their template fallback. Ask the Match and moderated fan chat do not use this commentary budget. Commentary requests are limited to wickets, boundaries, score milestones, and completed overs; every committed ball is still broadcast. This deployment does not enable paid billing or configure Vertex AI. Google states that free-tier prompts and responses may be used to improve its products, so avoid sending private or sensitive content under that tier; check Google's current pricing and data terms before enabling AI traffic.
 
 ## Health and operations
 

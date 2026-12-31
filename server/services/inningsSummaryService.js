@@ -2,6 +2,7 @@ import Match from "../models/Match.js";
 import Ball from "../models/Ball.js";
 import MatchCycle from "../models/MatchCycle.js";
 import { generateGeminiText } from "./geminiService.js";
+import { commentaryGeminiQuota } from "./commentaryGeminiQuota.js";
 
 const LEASE_MS = 30_000;
 
@@ -32,7 +33,7 @@ export const generateAndSaveInningsSummary = async (
   matchId,
   cycleId,
   inningsNumber,
-  { MatchModel = Match, MatchCycleModel = MatchCycle, BallModel = Ball, generateText = generateGeminiText, now = () => new Date() } = {},
+  { MatchModel = Match, MatchCycleModel = MatchCycle, BallModel = Ball, generateText = generateGeminiText, quota, now = () => new Date() } = {},
 ) => {
   const currentTime = now();
   const staleBefore = new Date(currentTime.getTime() - LEASE_MS);
@@ -55,11 +56,17 @@ export const generateAndSaveInningsSummary = async (
   const context = { innings, deliveries: balls };
   let highlights;
   try {
-    const output = await generateText({
+    const request = {
       systemInstruction: "Write exactly three concise highlights from the supplied stored innings and delivery data. Do not add headings or invent facts. Return one highlight per line.",
       contents: JSON.stringify(context),
       timeoutMs: 12_000,
-    });
+    };
+    // Production's shared Gemini client always reserves from Mongo. Injected
+    // generators remain isolated unless a test supplies its quota explicitly.
+    const activeQuota = quota ?? (generateText === generateGeminiText ? commentaryGeminiQuota : null);
+    const output = activeQuota
+      ? await activeQuota.generate(generateText, request)
+      : await generateText(request);
     highlights = parseThreeHighlights(output);
   } catch {
     highlights = null;

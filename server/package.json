@@ -15,6 +15,7 @@
     "test:ball-cycle-history": "node --test seed/testBallCycleHistory.js",
     "test:cycle-retention": "node seed/testDemoCycleRetention.js",
     "test:commentary": "node --test seed/testCommentaryService.js seed/testCommentaryHistory.js seed/testCommentarySimulator.js",
+    "test:commentary-quota": "node --test seed/testCommentaryGeminiQuota.js",
     "test:ask": "node --test seed/testAskMatch.js",
     "test:gemini": "node --test seed/testGeminiService.js",
     "test:admin-simulator": "node --test seed/testSimulatorAdmin.js",
