@@ -228,6 +228,7 @@ const partnership = {
     currentInnings,
     teamScores,
     target,
+    partnership,
     latestBalls: latestBalls.map((ball) => ({
       seq: ball.seq,
       label: `${Number(ball.over)}.${ball.ball}`,
