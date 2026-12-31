@@ -17,6 +17,7 @@ import {
 import { mergeCommentaryEntries } from "./lib/commentary.js";
 import { appendBallEvents, buildMatchView, emptyBallState, getFeedConnectionLabel, getMatchStatusLabel, loadLiveMatch, replayMissedBalls, selectMatchId } from "./lib/liveMatch.js";
 import { createPredictionSubmitter, getLeaderboardState, getPredictionAccess, getPredictionContext, readLeaderboard } from "./lib/predictions.js";
+import { getChaseWinProbability } from "./lib/winProbability.js";
 import { getUserInitials, readSession, writeSession } from "./lib/session.js";
 const PREFERRED_DEMO_MATCH_ID = "demo";
 const icons = {
@@ -256,6 +257,27 @@ function Commentary({ matchId, onConnectionChange }) {
     </>}
   </section>;
 }
+function WinProbability({ matchView }) {
+  const current = matchView?.currentInnings;
+  if (!current || current.inningsNumber !== 2 || !matchView.target || !matchView.maxOvers) {
+    return <p className="mt-4 text-sm text-muted">Win estimate appears during the chase.</p>;
+  }
+  const chasing = getChaseWinProbability({
+    needed: matchView.target - current.runs,
+    ballsLeft: matchView.maxOvers * 6 - current.legalBalls,
+    wickets: current.wickets,
+  });
+  const defending = 100 - chasing;
+  return <div className="mt-4">
+    <p className={`${caps} text-muted`}>Win probability (estimate)</p>
+    <div className="mt-2 flex justify-between gap-3 text-sm font-semibold"><span className="text-lime">{current.battingTeam} {chasing}%</span><span className="text-gold">{current.bowlingTeam} {defending}%</span></div>
+    <div role="img" aria-label={`${current.battingTeam} ${chasing} percent, ${current.bowlingTeam} ${defending} percent`} className="mt-2 flex h-3 overflow-hidden rounded-full bg-raised">
+      <span className="bg-lime transition-all duration-700" style={{ width: `${chasing}%` }} />
+      <span className="bg-gold transition-all duration-700" style={{ width: `${defending}%` }} />
+    </div>
+    <p className="mt-2 text-xs text-muted">Based on runs needed, balls left and wickets.</p>
+  </div>;
+}
 function MatchPulse({ open, matchView }) {
   const current = matchView?.currentInnings;
   const ballsLeft = matchView?.maxOvers ? Math.max(0, matchView.maxOvers * 6 - (current?.legalBalls ?? 0)) : null;
@@ -268,6 +290,7 @@ function MatchPulse({ open, matchView }) {
       {["Current run rate", "Required run rate", "Target"].map((label, i) => <div className="flex items-center justify-between gap-2 py-2.5" key={label}><dt className="min-w-0 text-muted">{label}</dt><dd className={`shrink-0 font-display text-3xl leading-none font-bold tabular-nums ${i === 1 ? "text-gold" : ""}`}>{values[i]}</dd></div>)}
     </dl>
     <p className="mt-4 text-sm text-muted">Current partnership: {matchView?.partnership ? `${matchView.partnership.runs} runs off ${matchView.partnership.balls} balls` : "—"}</p>
+    <WinProbability matchView={matchView} />
     <button className="mt-3 flex min-h-11 items-center gap-2 font-semibold hover:text-lime" onClick={open}>Explore run progression <Icon name="arrow" size={16} /></button>
   </section>;
 }function Insight({ matchId }) {
